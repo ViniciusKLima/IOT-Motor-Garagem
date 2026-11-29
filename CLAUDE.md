@@ -43,4 +43,5 @@ ESP32 (no motor) <------ escuta /comandos, valida ---------------+
 - @.claude/docs/design-do-app.md — especificação visual detalhada do app (cores, tamanhos, estados). Reconstruir **igual ao protótipo** (`design/prototipo/Main.dc.html`).
 - @.claude/docs/wifi.md — o problema do sinal no portão, como medir, soluções. Resultado do teste: estável em −75 a −77 dBm, 0 quedas em 18 min; suficiente, sem repetidor por ora.
 - @.claude/docs/firmware.md — plano do firmware e o sketch de teste de Wi-Fi.
+- @.claude/docs/atalhos.md — Siri/widget/Android: `POST /api/acionar` com chave por pessoa.
 - @.claude/docs/roadmap.md — fases, pendências e perguntas em aberto.

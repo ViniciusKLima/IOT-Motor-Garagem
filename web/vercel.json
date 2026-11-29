@@ -40,5 +40,10 @@
       "source": "/__/firebase/:path*",
       "destination": "https://iot-motor-garagem.firebaseapp.com/__/firebase/:path*"
     }
-  ]
+  ],
+  "functions": {
+    "api/acionar.mjs": {
+      "maxDuration": 20
+    }
+  }
 }

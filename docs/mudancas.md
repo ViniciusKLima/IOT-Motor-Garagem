@@ -50,3 +50,10 @@ Diferente do anotado acima (aquilo era o planejado). Conta Google dona do projet
 - **Mudança:** criado `/segredos/pinMadrugada` (texto; **valor não anotado aqui**: está só no banco e com o Vinícius). Nó `/segredos` com `.read: false` e `.write: false` (só as regras e o console enxergam).
 - Regras: `/comandos/$id` exige `pin` igual a `/segredos/pinMadrugada` quando a hora de Brasília (UTC−3) está entre 01:00 e 06:00, **exceto** nos 30 s depois de um pulso (`/estado/ultimoPulsoTs`), para dar para parar/fechar. Campo `pin` aceito no comando.
 - Para reverter: publicar as regras do commit `46a0a2b` e apagar `/segredos`.
+
+## 29/11/2026: atalhos (Siri / widget) com chave por pessoa
+- **Antes:** regras do commit `8263e04` (com `/segredos`; `historico` com `.indexOn: ["ts"]`); nó `/atalhos` não existia.
+- **Mudança nas regras:** `/atalhos` com `.read: false` e `.write: false`; `historico.indexOn` = `["ts", "comandoId"]`.
+- **Dados:** `/atalhos/{sha256 da chave}` = nome (Vinícius, Swellen, Amauri, Fia). Só o hash fica no banco; as chaves estão no arquivo local `atalhos-chaves.txt` (fora do git). Para cancelar alguém: apagar a linha dela em `/atalhos`.
+- **Vercel:** função `web/api/acionar.mjs` + variável `FIREBASE_SERVICE_ACCOUNT` (conta de serviço do Firebase, criada pelo Vinícius; o JSON não vai para o git).
+- Para reverter: apagar `/atalhos`, publicar as regras do commit `8263e04`, remover a variável e a função.

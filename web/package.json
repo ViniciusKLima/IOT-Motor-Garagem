@@ -19,6 +19,7 @@
     "@angular/router": "^22.3.0",
     "@angular/service-worker": "^22.3.0",
     "firebase": "^13.4.0",
+    "firebase-admin": "^14.5.1",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

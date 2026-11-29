@@ -13,3 +13,7 @@ firmware/**/secrets.h
 users.json
 permitidos.json
 banco-inicial.json
+atalhos-chaves.txt
+atalhos-banco.json
+firebase-adm*.json
+*-firebase-adminsdk-*.json
