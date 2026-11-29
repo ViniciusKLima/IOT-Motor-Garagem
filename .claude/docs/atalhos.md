@@ -10,6 +10,7 @@ Função da Vercel em `web/api/acionar.mjs`. Serve para abrir o portão **sem o 
   - 401/403 chave inválida/cancelada · 403 "PIN incorreto." · 428 pede PIN
   - 503 "O portão está offline agora. Use o controle remoto."
   - 504 enviado sem confirmação · 409 recusado pelo ESP32 (motivo)
+- **PIN errado 5 vezes** com a mesma chave → ela fica travada por **15 min** (responde 429). Contador em `/atalhosFalhas/{hash}` (só o servidor acessa). Comparação do PIN em tempo constante.
 - Banco: `/atalhos/{sha256(chave)}` = nome (só o hash). Leitura/escrita bloqueadas. O histórico mostra o **nome** da pessoa.
 - Chaves: arquivo local `atalhos-chaves.txt` (fora do git). Uma por pessoa: Vinícius, Swellen, Amauri, Fia.
 - **Cancelar uma chave:** apagar a linha da pessoa em `/atalhos` no console. **Nova chave:** gerar (32 bytes aleatórios), gravar o sha256 em `/atalhos`.
