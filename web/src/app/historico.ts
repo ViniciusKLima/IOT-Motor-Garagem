@@ -51,6 +51,7 @@ interface Linha {
           }
         </div>
       } @else {
+        <div class="grupos">
         @for (g of grupos(); track g.chave) {
           <section class="grupo-dia">
             <h3 class="dia-titulo">{{ g.titulo }}</h3>
@@ -67,6 +68,7 @@ interface Linha {
             </ul>
           </section>
         }
+        </div>
       }
     </main>
   `,

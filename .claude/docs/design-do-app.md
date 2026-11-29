@@ -80,3 +80,13 @@ Fechado → toque → Abrindo → (9 s) → Aberto → toque → Fechando → (9
 
 ## Observações
 - Os nomes no protótipo (Vinícius, Pai, Mãe, Visitante) são **exemplos**; os reais vêm de `/permitidos`.
+
+## Responsivo (29/11/2026)
+- **Celular (< 640 px):** layout base acima.
+- **Tablet (≥ 640 px):** conteúdo até 760 px, margens de 32 px; barra de navegação com ícone + texto ("Portão", "Histórico"); ficha técnica em 3 colunas; PIN de madrugada vira **janela centralizada**.
+- **Desktop (≥ 960 px):** conteúdo até 1120 px (1240 px em telas ≥ 1440), margens de 40 px.
+  - Entrar: portão grande à esquerda, título e botão Google à direita.
+  - Portão: cartão de estado + aviso + controle local à esquerda; **botão principal (208 px) num cartão** à direita.
+  - Histórico: cada dia é um cartão numa **grade** (colunas de ≥ 340 px).
+  - Diagnóstico: situação/ficha/ajuda à esquerda, **log** à direita (fixo ao rolar, com rolagem própria).
+- Tudo em `web/src/styles.css` (fim do arquivo).

@@ -69,6 +69,7 @@ import { PortaoService } from './portao.service';
               <circle cx="12" cy="8" r="2" />
               <path d="M10 14h.01M14 14h.01M10 17.5h.01M14 17.5h.01" />
             </svg>
+            <span class="aba-texto">Portão</span>
           </button>
           <button type="button" class="aba" [class.ativa]="aba() === 'historico'" (click)="aba.set('historico')"
                   aria-label="Histórico" title="Histórico"
@@ -78,6 +79,7 @@ import { PortaoService } from './portao.service';
               <circle cx="12" cy="12" r="9" />
               <path d="M12 7v5l3 2" />
             </svg>
+            <span class="aba-texto">Histórico</span>
           </button>
         </nav>
       }

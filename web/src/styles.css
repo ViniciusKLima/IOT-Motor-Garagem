@@ -320,6 +320,7 @@ app-entrar, app-portao, app-historico, app-diagnostico { flex: 1; display: flex;
   line-height: 1.5;
   color: var(--texto-apoio);
 }
+.grupos { display: flex; flex-direction: column; gap: 14px; }
 .grupo-dia { display: flex; flex-direction: column; gap: 8px; }
 .dia-titulo { margin: 6px 0 0; font-size: 14px; font-weight: 600; color: var(--texto-apoio); }
 .lista {
@@ -360,21 +361,22 @@ app-entrar, app-portao, app-historico, app-diagnostico { flex: 1; display: flex;
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
 }
+.barra-flutuante { --aba-w: 68px; }
 .barra-destaque {
   position: absolute;
   top: 6px;
   left: 6px;
-  width: 68px;
+  width: var(--aba-w);
   height: 50px;
   border-radius: 999px;
   background: var(--azul);
   transition: transform 0.28s cubic-bezier(0.3, 0.8, 0.35, 1);
 }
-.barra-destaque.direita { transform: translateX(68px); }
+.barra-destaque.direita { transform: translateX(var(--aba-w)); }
 .aba {
   position: relative;
   z-index: 1;
-  width: 68px;
+  width: var(--aba-w);
   height: 50px;
   border: 0;
   border-radius: 999px;
@@ -385,6 +387,7 @@ app-entrar, app-portao, app-historico, app-diagnostico { flex: 1; display: flex;
   transition: color 0.2s;
 }
 .aba.ativa { color: var(--sobre-cor); }
+.aba-texto { display: none; }
 .aba:not(.ativa):hover { color: var(--texto); }
 @media (prefers-reduced-motion: reduce) {
   .barra-destaque { transition: none; }
@@ -393,6 +396,7 @@ app-entrar, app-portao, app-historico, app-diagnostico { flex: 1; display: flex;
 .barra-destaque.oculto { opacity: 0; }
 
 /* ---------- Diagnóstico ---------- */
+.diag-colunas, .diag-col, .diag-log { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .diagnostico {
   flex: 1;
   display: flex;
@@ -596,3 +600,135 @@ app-entrar, app-portao, app-historico, app-diagnostico { flex: 1; display: flex;
 .local-atalho > span { display: flex; flex-direction: column; gap: 2px; }
 .local-atalho-titulo { font-size: 14px; font-weight: 600; color: var(--texto); }
 .local-atalho-sub { font-size: 12px; }
+
+/* O host do teclado de PIN não ocupa lugar no layout (a folha é fixa). */
+app-pin-madrugada { display: contents; }
+app-ilustracao-portao, app-controle-local { display: block; }
+
+/* ============================================================
+   Responsivo: celular (base) → tablet (≥ 640px) → desktop (≥ 960px)
+   ============================================================ */
+@media (hover: hover) {
+  .botao-principal:hover:not(:disabled) { filter: brightness(1.08); }
+  .local-atalho:hover { border-color: var(--azul); }
+  .item:hover { background: #202733; }
+}
+
+/* ---------- Tablet ---------- */
+@media (min-width: 640px) {
+  .tela { max-width: 760px; }
+  .cabecalho { padding: 40px 32px 8px; }
+  .entrou-como { padding: 0 32px; }
+  .entrar, .portao, .historico, .diagnostico { padding-left: 32px; padding-right: 32px; }
+  .local-aviso { margin: 4px 32px 8px; }
+
+  /* Navegação com ícone + texto */
+  .barra-flutuante { --aba-w: 132px; }
+  .aba { display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 600; }
+  .aba svg { width: 20px; height: 20px; }
+  .aba-texto { display: inline; }
+
+  .filtros { grid-template-columns: repeat(2, minmax(0, 280px)); }
+
+  /* Ficha técnica em 3 colunas (os itens largos ocupam 2) */
+  .ficha { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .ficha > div.largo { grid-column: span 2; }
+
+  /* PIN: janela centralizada em vez de folha de baixo */
+  .pin-folha {
+    top: 50%;
+    bottom: auto;
+    transform: translate(-50%, -50%);
+    width: 400px;
+    max-height: calc(100dvh - 32px);
+    padding: 28px 28px 20px;
+    border: 1px solid var(--linha);
+    border-radius: 24px;
+    animation-name: aparecer;
+  }
+  @keyframes aparecer { from { transform: translate(-50%, calc(-50% + 16px)); opacity: 0; } }
+}
+
+/* ---------- Desktop ---------- */
+@media (min-width: 960px) {
+  .tela { max-width: 1120px; }
+  .cabecalho { padding: 48px 40px 8px; }
+  .titulo { font-size: 28px; }
+  .entrou-como { padding: 0 40px; }
+  .entrar, .portao, .historico, .diagnostico { padding-left: 40px; padding-right: 40px; }
+  .local-aviso { margin: 4px 40px 8px; }
+
+  /* Entrar: portão grande à esquerda, texto e botão à direita */
+  .entrar {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(320px, 1fr);
+    grid-template-areas: 'ilustr texto' 'ilustr acoes';
+    align-content: center;
+    gap: 28px 64px;
+  }
+  .entrar > app-ilustracao-portao { grid-area: ilustr; align-self: center; }
+  .entrar .ilustracao.grande { height: 300px; border-radius: 24px; }
+  .entrar .grande .folha { top: 40px; bottom: 34px; }
+  .entrar .grande .trilho { bottom: 24px; }
+  .entrar .grande .motor { width: 56px; }
+  .entrar-texto { grid-area: texto; align-self: end; }
+  .entrar-titulo { font-size: 42px; }
+  .subtitulo { font-size: 16px; }
+  .entrar-acoes { grid-area: acoes; align-self: start; margin-top: 0; max-width: 420px; }
+
+  /* Portão: estado + avisos à esquerda, botão num cartão à direita */
+  .portao {
+    display: grid;
+    grid-template-columns: minmax(0, 1.3fr) minmax(340px, 1fr);
+    grid-template-areas: 'estado botao' 'aviso botao' 'local botao';
+    grid-template-rows: auto auto 1fr;
+    align-items: start;
+    gap: 20px 28px;
+    padding-top: 20px;
+  }
+  .portao > .cartao-estado { grid-area: estado; padding: 28px 28px 24px; gap: 20px; }
+  .portao .estado-grande { font-size: 44px; }
+  .portao .apoio { font-size: 14px; }
+  .portao .ilustracao { height: 150px; border-radius: 16px; }
+  .portao .folha { top: 20px; bottom: 22px; }
+  .portao .trilho { bottom: 14px; }
+  .portao .motor { width: 48px; }
+  .portao > .aviso { grid-area: aviso; }
+  .portao > app-controle-local { grid-area: local; }
+  .area-botao {
+    grid-area: botao;
+    align-self: stretch;
+    min-height: 420px;
+    padding: 40px 28px;
+    background: var(--cartao);
+    border-radius: 20px;
+  }
+  .botao-principal { width: 208px; height: 208px; font-size: 20px; box-shadow: 0 0 0 12px var(--fundo); }
+
+  /* Histórico: cada dia vira um cartão numa grade */
+  .historico { padding-top: 20px; }
+  .historico-titulo { font-size: 26px; }
+  .grupos {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+  .grupos .dia-titulo { margin-top: 0; }
+
+  /* Diagnóstico: situação e ficha à esquerda, log à direita */
+  .diag-colunas {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 28px;
+    align-items: start;
+  }
+  .diag-log { position: sticky; top: 16px; }
+  .diag-log .log-lista { max-height: calc(100dvh - 200px); overflow-y: auto; }
+  .diag-log .log-cabecalho { margin-top: 0; }
+}
+
+/* ---------- Telas grandes ---------- */
+@media (min-width: 1440px) {
+  .tela { max-width: 1240px; }
+}

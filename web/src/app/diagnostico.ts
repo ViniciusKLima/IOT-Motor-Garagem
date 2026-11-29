@@ -15,6 +15,8 @@ import { PortaoService } from './portao.service';
       </button>
       <h2 class="historico-titulo">Diagnóstico do ESP32</h2>
 
+      <div class="diag-colunas">
+      <div class="diag-col">
       <section class="diag-situacao" [style.--cor]="situacao().cor" aria-live="polite">
         <span class="diag-bolinha" aria-hidden="true"></span>
         <div>
@@ -54,7 +56,9 @@ import { PortaoService } from './portao.service';
           ESP32 sem energia (veja a situação acima).
         </p>
       </details>
+      </div>
 
+      <section class="diag-log">
       <div class="log-cabecalho">
         <h3 class="dia-titulo">Log técnico</h3>
         <div class="log-filtro" role="group" aria-label="Filtrar log">
@@ -83,6 +87,8 @@ import { PortaoService } from './portao.service';
           }
         </ol>
       }
+      </section>
+      </div>
     </main>
   `,
 })
