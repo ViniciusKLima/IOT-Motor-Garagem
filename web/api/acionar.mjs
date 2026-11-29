@@ -23,9 +23,33 @@ import { getDatabase } from 'firebase-admin/database';
 const DATABASE_URL = 'https://iot-motor-garagem-default-rtdb.firebaseio.com';
 const ESPERA_CONFIRMACAO_MS = 9000;
 const OFFLINE_APOS_MS = 30000;
-// PIN errado: depois de 5 tentativas, a chave fica travada por 15 min (contra chute do PIN)
-const MAX_ERROS_PIN = 5;
+// Tentativas de PIN de madrugada, numa janela de 15 min (contra chute do PIN):
+// 5 por chave e 20 no total (o PIN é o mesmo para todos). Passou disso, trava 15 min.
+const MAX_TENTATIVAS_CHAVE = 5;
+const MAX_TENTATIVAS_GLOBAL = 20;
 const TRAVA_PIN_MS = 15 * 60 * 1000;
+
+/**
+ * Reserva UMA tentativa de forma atômica (transação), ANTES de conferir o PIN.
+ * Pedidos simultâneos não conseguem passar do limite.
+ */
+export async function reservarTentativa(ref, limite, agora) {
+  const r = await ref.transaction((atual) => {
+    const c = atual || { n: 0, desde: agora, ate: 0 };
+    if (c.ate && agora < c.ate) return; // travado: aborta sem mudar nada
+    if (!c.desde || agora - c.desde > TRAVA_PIN_MS) {
+      c.n = 0;
+      c.desde = agora;
+      c.ate = 0;
+    }
+    c.n = (c.n || 0) + 1;
+    if (c.n > limite) c.ate = agora + TRAVA_PIN_MS;
+    return c;
+  });
+  const v = r.snapshot.val() || {};
+  const travado = !r.committed || Boolean(v.ate && agora < v.ate);
+  return { travado, ate: v.ate || 0 };
+}
 
 function pinIgual(a, b) {
   const x = Buffer.from(String(a));
@@ -91,22 +115,23 @@ export default async function handler(req, res) {
     const pulsoRecente = typeof ultimo === 'number' && agora - ultimo < 30000;
     if (!pulsoRecente) {
       const corpo = typeof req.body === 'object' && req.body ? req.body : {};
-      const falhasRef = db.ref(`atalhosFalhas/${hash}`);
-      const falhas = (await falhasRef.get()).val() || { n: 0, ate: 0 };
-      if (falhas.ate && agora < falhas.ate) {
-        const min = Math.ceil((falhas.ate - agora) / 60000);
-        return responder(429, `PIN errado muitas vezes. Tente de novo em ${min} min ou use o controle remoto.`);
-      }
       const pin = String(corpo.pin ?? '').trim();
       if (!pin) return responder(428, 'Está de madrugada. Diga ou digite o PIN para abrir.');
-      const certo = (await db.ref('segredos/pinMadrugada').get()).val();
-      if (!pinIgual(pin, certo)) {
-        const n = (falhas.ate && agora >= falhas.ate ? 0 : falhas.n || 0) + 1;
-        const travar = n >= MAX_ERROS_PIN;
-        await falhasRef.set({ n: travar ? 0 : n, ate: travar ? agora + TRAVA_PIN_MS : 0, ultima: agora });
-        return responder(403, travar ? 'PIN incorreto. Atalho travado por 15 minutos.' : 'PIN incorreto.');
+
+      const chaveRef = db.ref(`atalhosFalhas/${hash}`);
+      const daChave = await reservarTentativa(chaveRef, MAX_TENTATIVAS_CHAVE, agora);
+      const geral = daChave.travado
+        ? { travado: false, ate: 0 }
+        : await reservarTentativa(db.ref('atalhosFalhas/_todos'), MAX_TENTATIVAS_GLOBAL, agora);
+      if (daChave.travado || geral.travado) {
+        const ate = Math.max(daChave.ate, geral.ate) || agora + TRAVA_PIN_MS;
+        const min = Math.max(1, Math.ceil((ate - agora) / 60000));
+        return responder(429, `PIN errado muitas vezes. Tente de novo em ${min} min ou use o controle remoto.`);
       }
-      if (falhas.n) await falhasRef.remove();
+
+      const certo = (await db.ref('segredos/pinMadrugada').get()).val();
+      if (!pinIgual(pin, certo)) return responder(403, 'PIN incorreto.');
+      await chaveRef.remove(); // acertou: zera as tentativas desta chave
     }
   }
 
