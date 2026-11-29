@@ -26,6 +26,7 @@ import { PortaoService } from './portao.service';
 
       @if (srv.estado(); as e) {
         <dl class="ficha">
+          <div class="largo"><dt>Rede Wi-Fi</dt><dd>{{ rede() }}</dd></div>
           <div><dt>Sinal Wi-Fi</dt><dd>{{ sinal() }}</dd></div>
           <div><dt>Ligado há</dt><dd>{{ ligadoHa() }}</dd></div>
           <div class="largo"><dt>Último reinício</dt><dd>{{ e.reinicio ?? '—' }}</dd></div>
@@ -154,6 +155,12 @@ export class Diagnostico {
     if (typeof r !== 'number') return '—';
     const q = r > -70 ? 'bom' : r >= -80 ? 'no limite' : 'fraco';
     return `${r} dBm (${q})`;
+  });
+
+  protected readonly rede = computed(() => {
+    const r = this.srv.estado()?.rede;
+    if (!r) return '—';
+    return r.toUpperCase().endsWith('-EXT') ? `${r} (repetidor)` : `${r} (roteador da casa)`;
   });
 
   protected readonly ligadoHa = computed(() => {

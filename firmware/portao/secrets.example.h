@@ -6,9 +6,13 @@
 
 #pragma once
 
-// Rede Wi-Fi (o ESP32 só conecta em 2,4 GHz)
-#define WIFI_SSID "NOME_DA_REDE"
+// Rede Wi-Fi principal: o REPETIDOR perto do portão (só 2,4 GHz)
+#define WIFI_SSID "NOME_DA_REDE-EXT"
 #define WIFI_PASSWORD "SENHA_DA_REDE"
+
+// Rede reserva (opcional): o roteador da casa. Apague as 2 linhas se não tiver.
+#define WIFI_SSID2 "NOME_DA_REDE"
+#define WIFI_PASSWORD2 "SENHA_DA_REDE"
 
 // Firebase (Console > Configurações do projeto)
 #define API_KEY "COLE_A_API_KEY"

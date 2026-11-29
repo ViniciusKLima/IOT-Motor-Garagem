@@ -54,6 +54,8 @@ export interface EstadoEsp {
   rssi?: number;
   sensorFechado?: boolean;
   ip?: string;
+  /** Nome da rede Wi-Fi em que o ESP32 está (repetidor ou roteador). */
+  rede?: string;
   /** Versão do firmware. */
   fw?: string;
   /** Segundos desde que ligou. */

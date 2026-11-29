@@ -42,5 +42,12 @@ O que faz: escuta `/comandos` (stream + releitura a cada 30 s), valida (hora NTP
 - Desliga sozinho depois de **5 min** conectado com Firebase ok. Com internet, a mesma página abre pelo IP da casa (aparece no Diagnóstico do site).
 - Limitação: enquanto o ESP32 procura o roteador, ele pode trocar de canal e o celular cair dessa rede por alguns segundos; é só reconectar.
 
+## Duas redes e releitura rápida (firmware 1.3.0)
+- `secrets.h`: `WIFI_SSID`/`WIFI_PASSWORD` = **repetidor** (`-EXT`, principal) e `WIFI_SSID2`/`WIFI_PASSWORD2` = **roteador** (reserva, opcional).
+- Ao ligar e a cada nova tentativa, o ESP32 faz um scan e entra na rede conhecida de **sinal mais forte**; se nenhuma aparecer, alterna entre elas.
+- Conectado com sinal **< −75 dBm**: a cada 10 min confere se a outra rede está **≥ 10 dB melhor** e troca.
+- Se a escuta de comandos cair, relê `/comandos` a cada **3 s** por 1 min (antes eram 30 s), para o toque não chegar "antigo".
+- `/estado.rede` = nome da rede; o Diagnóstico mostra "(repetidor)" ou "(roteador da casa)". O log registra em qual rede conectou e as trocas.
+
 ## Ferramentas
 Arduino IDE (placa "ESP32 Dev Module", Serial 115200). O PlatformIO também serve se o Vinícius preferir.

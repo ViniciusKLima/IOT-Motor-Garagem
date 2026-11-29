@@ -14,6 +14,11 @@ O iPhone **não** mostra o dBm de verdade no WiFiman sem equipamento UniFi, ent�
 ### Como ler o dBm
 - mais forte que −70: bom · −70 a −80: no limite · abaixo de −80: precisa de reforço.
 
+## Situação atual (29/11/2026)
+- Instalado no motor, o ESP32 ficou entre **−78 e −87 dBm**: quedas, atrasos de 2 a 6 s e comandos recusados por chegarem velhos (log de 25/11).
+- **Repetidor instalado** perto do portão: rede **`<nome da casa>-EXT`** (mesma senha). O firmware 1.3.0 conecta na rede de **sinal mais forte** entre o repetidor (principal) e o roteador (reserva).
+- Medir de novo pelo Diagnóstico do site (campo "Rede Wi-Fi" e "Sinal Wi-Fi") e anotar na tabela abaixo.
+
 ## Soluções, da mais confiável para a menos
 1. **Levar o Wi-Fi até lá:** repetidor, segundo roteador em modo AP ou nó de mesh perto da garagem (cerca de R$ 80 a 200). Melhor ainda se der para puxar um cabo de rede.
 2. **Dois ESP32 com ESP-NOW:** um no meio da casa (perto do roteador) fala com o Firebase; outro no motor recebe o comando direto dele, sem passar pelo roteador. Alcance de dezenas de metros.
@@ -24,5 +29,7 @@ O iPhone **não** mostra o dBm de verdade no WiFiman sem equipamento UniFi, ent�
 | Local / condição | dBm (mín / máx) | Quedas | Observações |
 |---|---|---|---|
 | No motor (condição do portão **a confirmar**) | −77 / −75 | 0 em 18 min | Estável. Faixa "no limite", mas suficiente; sem repetidor por ora. |
+| No motor, sem repetidor (25/11, instalado) | −87 / −78 | várias | Quedas e atraso; motivou o repetidor. |
+| No motor, com repetidor (`-EXT`) | **a medir** |  |  |
 | Portão fechado |  |  |  |
 | Portão aberto |  |  |  |

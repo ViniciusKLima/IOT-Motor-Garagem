@@ -12,8 +12,9 @@ Abrir o portão da garagem de casa (motor Rossi, portão de correr) pelo celular
 ## Estado atual
 - [x] Em mãos: ESP32 e módulo relé 5 V (com optoacoplador).
 - [ ] Sensor magnético (reed) **ainda não comprado**. Até lá, o estado do portão é **estimado** pelo último comando.
+- [x] Repetidor Wi-Fi instalado perto do portão (rede `-EXT`); firmware 1.3.0 escolhe a rede mais forte. Medir o sinal novo no Diagnóstico.
 - [x] Medir o sinal de Wi-Fi no ponto do motor (`firmware/portao_teste_wifi/`): −75 a −77 dBm, 0 quedas em 18 min. Suficiente, sem repetidor por ora.
-- [ ] Confirmar o borne BOT com o teste do fio (ver `.claude/docs/hardware.md`).
+- [x] Borne BOT confirmado com o teste do fio (25/11/2026): BOT + GND aciona o portão.
 - [x] Site publicado e login Google funcionando: https://iot-motor-garagem.vercel.app (Vercel, projeto `iot-motor-garagem`, Root Directory `web`; cada push na `main` publica de novo).
 - [x] Regras do banco publicadas (`firebase/database.rules.json`, já com o UID do ESP32).
 - Protótipo visual do app (clicável): https://claude.ai/artifact/5AY6BDTKsBkCRKN25QdbL9

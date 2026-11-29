@@ -47,9 +47,9 @@
 #include <stdarg.h>
 #include <esp_system.h>
 
-#include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
+#include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.2.0";
+const char* FW_VERSAO = "1.3.0";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -91,6 +91,12 @@ const unsigned long WIFI_RETRY_MS = 20000;         // força nova tentativa de W
 const unsigned long SEM_FIREBASE_REINICIA_MS = 10UL * 60UL * 1000UL; // 10 min sem sucesso = reinicia
 const unsigned long LOG_REPETIDO_MS = 5UL * 60UL * 1000UL;  // não repetir o mesmo aviso antes disso
 const int SINAL_FRACO_DBM = -80;
+// Com sinal abaixo disso, a cada 10 min confere se a outra rede conhecida está bem melhor
+const int SINAL_TROCA_DBM = -75;
+const int TROCA_GANHO_DBM = 10;  // só troca se a outra rede estiver pelo menos 10 dB melhor
+const unsigned long TROCA_INTERVALO_MS = 10UL * 60UL * 1000UL;
+// Se a escuta de comandos cair, relê /comandos a cada 3 s (por 1 min) para não perder toques
+const unsigned long CHECAGEM_RAPIDA_MS = 3000;
 
 // Wi-Fi de emergência (página de log no próprio ESP32)
 const char* AP_SSID = "Portao-ESP32";            // senha: OTA_PASSWORD (secrets.h)
@@ -142,6 +148,23 @@ int errosFirebase = 0;
 int errosDesdeUltimoLog = 0;
 unsigned long ultimoLogErroFirebase = 0;
 unsigned long ultimoLogStream = 0;
+unsigned long ultimaFalhaStream = 0;  // para a releitura rápida de /comandos
+
+// ---------- redes Wi-Fi conhecidas (secrets.h) ----------
+struct Rede {
+  const char* ssid;
+  const char* senha;
+};
+const Rede REDES[] = {
+  {WIFI_SSID, WIFI_PASSWORD},
+#ifdef WIFI_SSID2
+  {WIFI_SSID2, WIFI_PASSWORD2},
+#endif
+};
+const int QTD_REDES = sizeof(REDES) / sizeof(REDES[0]);
+int redeAtual = 0;
+int tentativaRede = 0;
+unsigned long ultimaConferenciaTroca = 0;
 
 // ids já processados (evita executar duas vezes se o apagar falhar)
 const int IDS_MAX = 16;
@@ -362,17 +385,73 @@ void eventoWifi(WiFiEvent_t evento, WiFiEventInfo_t info) {
   }
 }
 
+// Procura as redes conhecidas e devolve a de sinal mais forte (-1 = nenhuma visível).
+int melhorRede(int* rssiMelhor, int* rssiDe) {
+  int n = WiFi.scanNetworks();
+  int melhor = -1;
+  int melhorRssi = -1000;
+  for (int r = 0; r < QTD_REDES; r++) rssiDe[r] = -1000;
+  for (int i = 0; i < n; i++) {
+    for (int r = 0; r < QTD_REDES; r++) {
+      if (WiFi.SSID(i) == REDES[r].ssid && WiFi.RSSI(i) > rssiDe[r]) rssiDe[r] = WiFi.RSSI(i);
+    }
+  }
+  WiFi.scanDelete();
+  for (int r = 0; r < QTD_REDES; r++) {
+    if (rssiDe[r] > -1000 && rssiDe[r] > melhorRssi) {
+      melhorRssi = rssiDe[r];
+      melhor = r;
+    }
+  }
+  *rssiMelhor = melhorRssi;
+  return melhor;
+}
+
+// Conecta na rede conhecida de sinal mais forte. Se nenhuma aparecer, alterna entre elas.
+void conectarMelhorRede() {
+  int rssiDe[4];
+  int rssi = -1000;
+  int r = melhorRede(&rssi, rssiDe);
+  if (r < 0) {
+    r = tentativaRede % QTD_REDES;
+    tentativaRede++;
+    Serial.printf("[wifi] nenhuma rede conhecida visivel; tentando \"%s\"\n", REDES[r].ssid);
+  } else {
+    Serial.printf("[wifi] escolhida \"%s\" (%d dBm)\n", REDES[r].ssid, rssi);
+  }
+  redeAtual = r;
+  WiFi.begin(REDES[r].ssid, REDES[r].senha);
+}
+
 void iniciarWifi() {
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
   WiFi.setHostname("portao-esp32");
   WiFi.onEvent(eventoWifi);
   WiFi.setAutoReconnect(true);
-  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   WiFi.setSleep(false);  // resposta mais rápida e conexão mais estável
+  conectarMelhorRede();
   ultimaTentativaWifi = millis();
   wifiForaDesde = millis();
-  Serial.printf("[wifi] conectando em \"%s\"...\n", WIFI_SSID);
+}
+
+// Conectado mas com sinal ruim: a outra rede conhecida está bem melhor? Então troca.
+void conferirTrocaDeRede() {
+  if (QTD_REDES < 2 || WiFi.RSSI() >= SINAL_TROCA_DBM) return;
+  if (ultimaConferenciaTroca != 0 && millis() - ultimaConferenciaTroca < TROCA_INTERVALO_MS) return;
+  ultimaConferenciaTroca = millis();
+  int rssiDe[4];
+  int rssi = -1000;
+  int atual = WiFi.RSSI();
+  int r = melhorRede(&rssi, rssiDe);
+  if (r >= 0 && r != redeAtual && rssi >= atual + TROCA_GANHO_DBM) {
+    logar(INFO, "Trocando de rede: \"%s\" (%d dBm) -> \"%s\" (%d dBm)", REDES[redeAtual].ssid, atual, REDES[r].ssid,
+          rssi);
+    redeAtual = r;
+    WiFi.disconnect();
+    WiFi.begin(REDES[r].ssid, REDES[r].senha);
+    ultimaTentativaWifi = millis();
+  }
 }
 
 void cuidarWifi() {
@@ -395,11 +474,11 @@ void cuidarWifi() {
       wifiConectadoDesde = millis();
       unsigned long fora = millis() - wifiForaDesde;
       if (wifiQuedas == 0) {
-        logar(INFO, "Wi-Fi conectado em %s (sinal %d dBm, canal %d, IP %s)", duracao(fora).c_str(), WiFi.RSSI(),
+        logar(INFO, "Wi-Fi %s conectado em %s (sinal %d dBm, canal %d, IP %s)", WiFi.SSID().c_str(), duracao(fora).c_str(), WiFi.RSSI(),
               WiFi.channel(), WiFi.localIP().toString().c_str());
       } else {
         wifiForaTotalMs += fora;
-        logar(INFO, "Wi-Fi voltou depois de %s fora (sinal %d dBm)", duracao(fora).c_str(), WiFi.RSSI());
+        logar(INFO, "Wi-Fi voltou (%s) depois de %s fora (sinal %d dBm)", WiFi.SSID().c_str(), duracao(fora).c_str(), WiFi.RSSI());
       }
     }
   }
@@ -420,6 +499,7 @@ void cuidarWifi() {
       ultimoAvisoSinalFraco = millis();
       logar(AVISO, "Sinal Wi-Fi fraco: %d dBm (abaixo de %d pode cair)", rssi, SINAL_FRACO_DBM);
     }
+    conferirTrocaDeRede();
     return;
   }
 
@@ -431,9 +511,9 @@ void cuidarWifi() {
   }
   if (millis() - ultimaTentativaWifi >= WIFI_RETRY_MS) {
     ultimaTentativaWifi = millis();
-    Serial.println("[wifi] sem conexao ha 20 s, tentando do zero...");
+    Serial.println("[wifi] sem conexao ha 20 s, procurando a melhor rede...");
     WiFi.disconnect();
-    WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    conectarMelhorRede();
   }
 }
 
@@ -472,6 +552,7 @@ void paginaLog() {
        "</style></head><body><h1>Portao - ESP32</h1><div class='c'>";
   h += "<b style='color:" + String(ok ? "#5ee0a0" : "#ff8a7a") + "'>" +
        String(ok ? "Wi-Fi conectado" : "SEM Wi-Fi (tentando)") + "</b><br>";
+  h += "<span class='k'>Rede:</span> " + (ok ? WiFi.SSID() : String("--")) + "<br>";
   h += "<span class='k'>Sinal:</span> " + (ok ? String(WiFi.RSSI()) + " dBm" : String("--")) + " &nbsp; ";
   h += "<span class='k'>IP:</span> " + (ok ? WiFi.localIP().toString() : String("--")) + "<br>";
   h += "<span class='k'>Firebase:</span> " +
@@ -700,6 +781,7 @@ bool publicarEstado() {
   d["visto"][".sv"] = "timestamp";
   d["rssi"] = WiFi.RSSI();
   d["ip"] = WiFi.localIP().toString();
+  d["rede"] = WiFi.SSID();
   d["fw"] = FW_VERSAO;
   d["uptimeS"] = millis() / 1000;
   d["reinicio"] = motivoReinicio();
@@ -774,10 +856,15 @@ void cuidarFirebase() {
       ultimoLogStream = millis();
       logar(AVISO, "Escuta de comandos caiu: %s (reconectando sozinho)", stream.errorReason().c_str());
     }
+    ultimaFalhaStream = millis();
   }
+  if (stream.streamTimeout()) ultimaFalhaStream = millis();
   if (stream.streamAvailable()) precisaChecar = true;
 
-  if (precisaChecar || millis() - ultimaChecagem >= CHECAGEM_INTERVALO_MS) {
+  // Escuta com problema no último minuto: relê /comandos a cada 3 s em vez de 30 s
+  bool escutaInstavel = ultimaFalhaStream != 0 && millis() - ultimaFalhaStream < 60000;
+  unsigned long intervalo = escutaInstavel ? CHECAGEM_RAPIDA_MS : CHECAGEM_INTERVALO_MS;
+  if (precisaChecar || millis() - ultimaChecagem >= intervalo) {
     precisaChecar = false;
     ultimaChecagem = millis();
     if (checarComandos()) ultimoSucessoFirebase = millis();
