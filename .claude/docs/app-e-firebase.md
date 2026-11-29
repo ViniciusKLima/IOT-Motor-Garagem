@@ -36,6 +36,7 @@
 - O ESP32 **também ignora comandos antigos** (> ~10 s, via NTP; sem hora sincronizada, **recusa tudo**), executa cada comando **uma vez** (por id) com **cooldown de ~2 s**, e **apaga** o comando depois de executar.
 - O ESP32 tem **usuário próprio** (e-mail/senha, senha longa): é o único que lê `/comandos`, apaga comandos e escreve `/estado` e `/historico`.
 - Registrar no `docs/mudancas.md` o estado anterior das regras antes de qualquer alteração.
+- **PIN de madrugada (29/11/2026):** entre **01:00 e 06:00 (Brasília)** o comando só é aceito com `pin` igual a `/segredos/pinMadrugada` (texto). `/segredos` tem leitura e escrita bloqueadas: só as regras e o console enxergam; o PIN **não** fica no código nem no GitHub. Exceção: nos **30 s depois de um pulso** (`/estado/ultimoPulsoTs`) não pede, para dar para parar/fechar. Para trocar o PIN: editar `/segredos/pinMadrugada` no console (tipo **String**).
 
 ## Passo a passo para criar o banco
 Feito em 25/11/2026 (projeto `iot-motor-garagem`, RTDB em us-central1). Para o login com Google, seguir "Configuração no console" acima. Anotar em `docs/mudancas.md` o estado anterior antes de mexer. **Nunca** anotar senhas.

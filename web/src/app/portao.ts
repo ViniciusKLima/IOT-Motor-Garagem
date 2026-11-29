@@ -1,5 +1,6 @@
-import { Component, computed, inject } from '@angular/core';
+import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { IlustracaoPortao } from './ilustracao-portao';
+import { PinMadrugada } from './pin-madrugada';
 import { PortaoService } from './portao.service';
 
 const COR = {
@@ -12,7 +13,7 @@ const COR = {
 /** Tela 2: Portão (estado, ilustração e botão principal). */
 @Component({
   selector: 'app-portao',
-  imports: [IlustracaoPortao],
+  imports: [IlustracaoPortao, PinMadrugada],
   template: `
     <main class="portao">
       <section class="cartao-estado" aria-live="polite">
@@ -30,7 +31,7 @@ const COR = {
           class="botao-principal"
           [style.background]="vista().corBotao"
           [disabled]="bloqueio() !== null"
-          (click)="srv.acionar()"
+          (click)="tocar()"
         >
           {{ vista().botao }}
         </button>
@@ -46,11 +47,55 @@ const COR = {
           <div>Sensor de fechamento ainda não instalado. O estado mostrado é estimado pelo último comando enviado.</div>
         </div>
       }
+      @if (pedindoPin()) {
+        <app-pin-madrugada [erro]="erroPin()" [enviando]="enviandoPin()"
+                           (confirmar)="confirmarPin($event)" (cancelar)="fecharPin()" />
+      }
     </main>
   `,
 })
 export class Portao {
   protected readonly srv = inject(PortaoService);
+
+  // ---------- confirmação de madrugada ----------
+  protected readonly pedindoPin = signal(false);
+  protected readonly erroPin = signal<string | null>(null);
+  protected readonly enviandoPin = signal(false);
+  private readonly teclado = viewChild(PinMadrugada);
+
+  protected async tocar(): Promise<void> {
+    if (this.srv.pinNecessario()) {
+      this.abrirPin();
+      return;
+    }
+    // Se o banco pedir PIN (ex.: virou 1h agora), abre o teclado
+    if ((await this.srv.acionar()) === 'pin') this.abrirPin();
+  }
+
+  private abrirPin(): void {
+    this.erroPin.set(null);
+    this.pedindoPin.set(true);
+  }
+
+  protected fecharPin(): void {
+    this.pedindoPin.set(false);
+    this.enviandoPin.set(false);
+  }
+
+  protected async confirmarPin(pin: string): Promise<void> {
+    this.enviandoPin.set(true);
+    const r = await this.srv.acionar(pin);
+    this.enviandoPin.set(false);
+    if (r === 'ok') {
+      this.fecharPin();
+    } else if (r === 'pin') {
+      this.erroPin.set('PIN incorreto. Tente de novo.');
+      this.teclado()?.limpar();
+    } else {
+      this.erroPin.set('Não foi possível enviar. Confira a internet.');
+      this.teclado()?.limpar();
+    }
+  }
 
   protected readonly vista = computed(() => {
     const apoioEstimado = this.srv.sensorConfiavel() ? 'Lido pelo sensor' : 'Estimado pelo último comando';
@@ -87,6 +132,7 @@ export class Portao {
     if (erro) return erro;
     const b = this.bloqueio();
     if (b) return b;
+    if (this.srv.pinNecessario()) return 'De madrugada: vai pedir o PIN para confirmar.';
     if (this.vista().botao === 'Fechar portão') return 'Sem fotocélula: confira se o caminho está livre.';
     return '';
   });

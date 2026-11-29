@@ -61,6 +61,11 @@ Fechado → toque → Abrindo → (9 s) → Aberto → toque → Fechando → (9
 - Com o reed instalado, o estado "Fechado" vem de `/estado/sensorFechado` e o aviso some.
 - Dar um feedback rápido no toque (botão desabilitado por ~1 s) para evitar toques duplos.
 
+### Confirmação de madrugada (1h às 6h)
+- Tocar no botão abre uma **folha de baixo** (fundo escurecido): ícone de lua âmbar, título **"Está de madrugada"**, texto "Entre 1h e 6h, digite o PIN para confirmar que quer acionar o portão.", **6 pontinhos** e **teclado numérico** (3 colunas, teclas de 64 px, raio 18), "Cancelar".
+- Ao completar 6 dígitos, envia. PIN errado: "PIN incorreto. Tente de novo." em coral e limpa os pontinhos. Esc/toque fora fecha.
+- Dica embaixo do botão nesse horário: "De madrugada: vai pedir o PIN para confirmar." Não pede nos 25 s depois de um pulso (para parar/fechar).
+
 ## Tela 3: Histórico
 - Título "Quem acionou o portão" (22 px, 700).
 - **Filtros** lado a lado: **Pessoa** (select, "Todas" + nomes do histórico) e **Dia** (campo de data). Trocar o dia faz uma consulta no banco só daquele dia; sem dia, mostra os 200 mais recentes. "Limpar filtros" aparece quando há filtro.

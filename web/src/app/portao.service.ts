@@ -407,18 +407,41 @@ export class PortaoService {
   }
 
   /** Grava um comando "acionar" (um pulso no BOT). */
-  async acionar(): Promise<void> {
+  /** Madrugada (1h às 6h, horário de Brasília) pelo relógio do servidor: exige PIN. Igual às regras do banco. */
+  readonly madrugada = computed(() => {
+    const msNoDia = (((this.agoraServidor() - 3 * 3600000) % 86400000) + 86400000) % 86400000;
+    return msNoDia >= 1 * 3600000 && msNoDia < 6 * 3600000;
+  });
+
+  /** De madrugada, precisa de PIN agora? (não pede nos 30 s depois de um pulso, para dar para parar/fechar) */
+  readonly pinNecessario = computed(() => {
+    if (!this.madrugada()) return false;
+    const ultimo = this.estado()?.ultimoPulsoTs;
+    return !(typeof ultimo === 'number' && this.agoraServidor() - ultimo < 25000);
+  });
+
+  /**
+   * Grava um comando "acionar" (um pulso no BOT).
+   * De madrugada precisa do PIN (as regras do banco conferem).
+   * Devolve 'ok', 'pin' (falta PIN ou PIN errado) ou 'erro'.
+   */
+  async acionar(pin?: string): Promise<'ok' | 'pin' | 'erro'> {
     const u = this.usuario();
     const a = this.acesso();
-    if (!this.db || !u || !a || this.pendente()) return;
+    if (!this.db || !u || !a || this.pendente()) return 'erro';
     const novo = push(ref(this.db, 'comandos'));
     this.erroComando.set(null);
     this.pendente.set({ id: novo.key!, desde: Date.now() });
+    const comando: Record<string, string | number> = { uid: u.uid, nome: a.nome, acao: 'acionar', ts: Date.now() + this.offset() };
+    if (pin) comando['pin'] = pin;
     try {
-      await set(novo, { uid: u.uid, nome: a.nome, acao: 'acionar', ts: Date.now() + this.offset() });
+      await set(novo, comando);
+      return 'ok';
     } catch {
       this.pendente.set(null);
+      if (this.madrugada()) return 'pin';
       this.erroComando.set('O servidor recusou o comando. Confira a internet e tente de novo.');
+      return 'erro';
     }
   }
 }

@@ -44,3 +44,9 @@ Diferente do anotado acima (aquilo era o planejado). Conta Google dona do projet
 ## 25/11/2026: nova pessoa liberada
 - **Antes:** `/permitidos` com 3 pessoas (Vinícius, Fia, Amauri).
 - **Mudança:** adicionada **Swellen** (e-mail Google dela, a pedido do Vinícius). Para reverter: apagar a chave dela em `/permitidos`.
+
+## 29/11/2026: PIN de madrugada (1h às 6h)
+- **Antes:** regras do commit `46a0a2b` (com `/logs`, sem `/segredos`); nó `/segredos` não existia.
+- **Mudança:** criado `/segredos/pinMadrugada` (texto; **valor não anotado aqui**: está só no banco e com o Vinícius). Nó `/segredos` com `.read: false` e `.write: false` (só as regras e o console enxergam).
+- Regras: `/comandos/$id` exige `pin` igual a `/segredos/pinMadrugada` quando a hora de Brasília (UTC−3) está entre 01:00 e 06:00, **exceto** nos 30 s depois de um pulso (`/estado/ultimoPulsoTs`), para dar para parar/fechar. Campo `pin` aceito no comando.
+- Para reverter: publicar as regras do commit `46a0a2b` e apagar `/segredos`.

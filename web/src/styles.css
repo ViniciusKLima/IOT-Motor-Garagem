@@ -489,3 +489,65 @@ app-entrar, app-portao, app-historico, app-diagnostico { flex: 1; display: flex;
 .log-hora { color: var(--texto-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .log-msg { color: var(--texto-apoio); overflow-wrap: anywhere; }
 .nivel-erro .log-msg { color: var(--texto); }
+
+/* ---------- PIN de madrugada ---------- */
+.pin-fundo {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: rgba(6, 8, 11, 0.72);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.pin-folha {
+  position: fixed;
+  z-index: 21;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: min(480px, 100%);
+  max-height: 100dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 24px 24px calc(16px + env(safe-area-inset-bottom));
+  background: var(--fundo);
+  border: 1px solid var(--linha);
+  border-bottom: 0;
+  border-radius: 24px 24px 0 0;
+  box-shadow: 0 -16px 40px rgba(0, 0, 0, 0.5);
+  animation: subir 0.22s ease-out;
+}
+@keyframes subir { from { transform: translate(-50%, 24px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pin-folha { animation: none; } }
+.pin-lua {
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: var(--cartao);
+  color: var(--ambar);
+}
+.pin-titulo { font-size: 22px; font-weight: 700; }
+.pin-texto { margin: 0; font-size: 14px; line-height: 1.5; color: var(--texto-2); text-align: center; max-width: 30ch; }
+.pin-folha .pontos { margin-top: 6px; }
+.pin-folha .teclado { width: 100%; margin-top: 4px; }
+.pin-cancelar { align-self: center; }
+.pontos { display: flex; gap: 14px; height: 20px; align-items: center; }
+.ponto { width: 16px; height: 16px; border-radius: 50%; background: var(--linha); transition: background 0.15s; }
+.ponto.cheio { background: var(--azul); }
+.teclado { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.tecla {
+  height: 64px;
+  border: 0;
+  border-radius: 18px;
+  background: var(--cartao);
+  color: var(--texto);
+  font-size: 26px;
+  font-weight: 600;
+}
+.tecla:active:not(:disabled) { background: var(--linha); }
+.tecla:disabled { opacity: 0.5; }
