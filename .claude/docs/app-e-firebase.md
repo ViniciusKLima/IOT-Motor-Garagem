@@ -26,7 +26,7 @@
 /logs/{0..199}       { n, ts, nivel, msg, up }                         <- ESP32 (log técnico, anel)
 ```
 - A ação é sempre **"acionar"** (um pulso no BOT), porque a central **alterna** abre/para/fecha. O app não diz "abrir" ou "fechar" ao ESP32; isso é só rótulo de tela.
-- **Online/offline** (mesmo padrão do ControleIOT-WEB): o ESP32 grava `/estado/visto` com o timestamp do servidor a cada ~5 s. O app compara com o relógio do servidor (`.info/serverTimeOffset`); mais de ~15 s sem sinal = offline.
+- **Online/offline** (mesmo padrão do ControleIOT-WEB): o ESP32 grava `/estado/visto` com o timestamp do servidor a cada **10 s** (firmware 1.5.0). O app compara com o relógio do servidor (`.info/serverTimeOffset`); mais de **30 s** sem sinal = offline.
 - `ts` do comando: o app grava `Date.now() + serverTimeOffset` (não depende do relógio do celular).
 
 ## Segurança dos comandos (importante)
@@ -48,6 +48,10 @@ Link: https://claude.ai/artifact/5AY6BDTKsBkCRKN25QdbL9 (tema escuro, 390×844).
 3. **Histórico:** "Quem acionou o portão", com o nome, a ação e o horário.
 4. Barra inferior com duas abas: Portão e Histórico. Mostra "Entrou como X · Sair".
 
+## Controle local (sem internet)
+- Atalho fixo **"Controle local (rede do ESP32)"** na tela do portão e no Diagnóstico → `http://192.168.4.1` (página do ESP32 na rede oculta `Portao-ESP32`).
+- Sem falar com o Firebase por mais de 5 s, aparece em qualquer tela o cartão **"Sem internet"** com o botão **"Abrir controle local"** e o passo a passo da rede oculta. Funciona offline porque o site é PWA (precisa ter sido aberto/instalado antes no aparelho).
+
 ## Stack (decidida)
 - **Angular 22 (standalone + signals) como PWA**, com o **SDK modular do Firebase** direto (sem AngularFire, para não depender da compatibilidade de versões). Código em `web/`.
 - Sem Ionic: o design é todo próprio (`design-do-app.md`) e os componentes do Ionic não acrescentariam nada. Se um dia quiser app de loja, dá para empacotar com Capacitor.
@@ -55,7 +59,7 @@ Link: https://claude.ai/artifact/5AY6BDTKsBkCRKN25QdbL9 (tema escuro, 390×844).
 - Online/offline segue o padrão do **ControleIOT-WEB** (`visto` + `.info/serverTimeOffset`).
 
 ## O que o app espera do ESP32 (contrato)
-- `/estado/visto` = `{".sv": "timestamp"}` a cada ~5 s (senão o app mostra "ESP32 offline" e bloqueia o botão).
+- `/estado/visto` = `{".sv": "timestamp"}` a cada ~10 s (senão o app mostra "ESP32 offline" e bloqueia o botão).
 - Ao executar ou recusar um comando, gravar em `/historico/{pushId}`: `{ nome, acao: "acionar", ts: {".sv":"timestamp"}, resultado, comandoId }`.
   - `resultado`: `"ok"` quando deu o pulso; qualquer outro texto curto quando recusou (ex.: `"comando antigo"`, `"sem hora"`). Só `"ok"` conta para a estimativa.
   - `comandoId`: a chave do comando em `/comandos`. O app usa para confirmar o toque (sem ela, mostra "O ESP32 não confirmou" depois de 12 s).

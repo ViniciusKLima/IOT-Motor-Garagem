@@ -50,5 +50,10 @@ O que faz: escuta `/comandos` (stream + releitura a cada 30 s), valida (hora NTP
 - Se a escuta de comandos cair, relê `/comandos` a cada **3 s** por 1 min (antes eram 30 s), para o toque não chegar "antigo".
 - `/estado.rede` = nome da rede; o Diagnóstico mostra "(repetidor)" ou "(roteador da casa)". O log registra em qual rede conectou e as trocas.
 
+## Resposta mais rápida (firmware 1.5.0 + site)
+- O ESP32 usa o comando que **já chega pela escuta** (evento `put` em `/comandos/<id>`) e dá o pulso na hora, **sem reler o banco**. A releitura (30 s, ou 3 s com a escuta instável) fica de reserva.
+- `/estado` a cada **10 s** (antes 5 s) e log enviado **1 evento por volta** do loop: menos tráfego disputando com o comando.
+- Site: **não** anima antes da confirmação (decisão do Vinícius: mostrar só o que aconteceu). Enquanto espera, mostra "Enviado. Aguardando o portão…"; o estado muda quando o ESP32 grava o pulso no histórico. Offline só após 30 s sem sinal.
+
 ## Ferramentas
 Arduino IDE (placa "ESP32 Dev Module", Serial 115200). O PlatformIO também serve se o Vinícius preferir.

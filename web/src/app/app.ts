@@ -1,5 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { SwUpdate } from '@angular/service-worker';
+import { ControleLocal } from './controle-local';
 import { Diagnostico } from './diagnostico';
 import { Entrar } from './entrar';
 import { Historico } from './historico';
@@ -8,7 +9,7 @@ import { PortaoService } from './portao.service';
 
 @Component({
   selector: 'app-root',
-  imports: [Entrar, Portao, Historico, Diagnostico],
+  imports: [Entrar, Portao, Historico, Diagnostico, ControleLocal],
   template: `
     <div class="tela">
       <header class="cabecalho">
@@ -26,6 +27,10 @@ import { PortaoService } from './portao.service';
           </button>
         }
       </header>
+
+      @if (srv.semInternet()) {
+        <app-controle-local modo="aviso" />
+      }
 
       @if (!srv.configurado) {
         <main class="aviso-config">

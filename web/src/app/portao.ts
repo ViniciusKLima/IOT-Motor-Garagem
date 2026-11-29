@@ -1,5 +1,6 @@
 import { Component, computed, inject, signal, viewChild } from '@angular/core';
 import { IlustracaoPortao } from './ilustracao-portao';
+import { ControleLocal } from './controle-local';
 import { PinMadrugada } from './pin-madrugada';
 import { PortaoService } from './portao.service';
 
@@ -13,7 +14,7 @@ const COR = {
 /** Tela 2: Portão (estado, ilustração e botão principal). */
 @Component({
   selector: 'app-portao',
-  imports: [IlustracaoPortao, PinMadrugada],
+  imports: [IlustracaoPortao, PinMadrugada, ControleLocal],
   template: `
     <main class="portao">
       <section class="cartao-estado" aria-live="polite">
@@ -47,6 +48,7 @@ const COR = {
           <div>Sensor de fechamento ainda não instalado. O estado mostrado é estimado pelo último comando enviado.</div>
         </div>
       }
+      <app-controle-local modo="atalho" />
       @if (pedindoPin()) {
         <app-pin-madrugada [erro]="erroPin()" [enviando]="enviandoPin()"
                            (confirmar)="confirmarPin($event)" (cancelar)="fecharPin()" />
@@ -123,7 +125,7 @@ export class Portao {
   protected readonly bloqueio = computed(() => {
     if (!this.srv.conectado()) return 'Sem conexão com a internet.';
     if (!this.srv.espOnline()) return 'ESP32 offline. Use o controle remoto.';
-    if (this.srv.pendente()) return 'Enviando comando…';
+    if (this.srv.pendente()) return 'Enviado. Aguardando o portão…';
     return null;
   });
 

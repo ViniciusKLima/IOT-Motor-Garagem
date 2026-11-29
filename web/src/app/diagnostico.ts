@@ -1,9 +1,11 @@
 import { Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
+import { ControleLocal } from './controle-local';
 import { PortaoService } from './portao.service';
 
 /** Tela de Diagnóstico: situação do ESP32, ficha técnica e log técnico (/logs). */
 @Component({
   selector: 'app-diagnostico',
+  imports: [ControleLocal],
   template: `
     <main class="diagnostico">
       <button type="button" class="voltar" (click)="voltar.emit()">
@@ -38,6 +40,8 @@ import { PortaoService } from './portao.service';
           <div><dt>IP na rede</dt><dd>{{ e.ip ?? '—' }}</dd></div>
         </dl>
       }
+
+      <app-controle-local modo="atalho" />
 
       <details class="diag-ajuda">
         <summary>O portão não abriu?</summary>

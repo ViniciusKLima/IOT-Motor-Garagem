@@ -49,7 +49,7 @@
 
 #include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.4.0";
+const char* FW_VERSAO = "1.5.0";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -85,7 +85,7 @@ const bool LED_STATUS = false;
 const int LED_PIN = LED_BUILTIN;
 
 // Tempos
-const unsigned long ESTADO_INTERVALO_MS = 5000;    // "estou vivo" no banco
+const unsigned long ESTADO_INTERVALO_MS = 10000;   // "estou vivo" no banco (o site considera offline após 30 s)
 const unsigned long CHECAGEM_INTERVALO_MS = 30000; // relê /comandos mesmo sem aviso do stream
 const unsigned long WIFI_RETRY_MS = 20000;         // força nova tentativa de Wi-Fi
 const unsigned long SEM_FIREBASE_REINICIA_MS = 10UL * 60UL * 1000UL; // 10 min sem sucesso = reinicia
@@ -282,7 +282,7 @@ void enviarLogs() {
     logar(AVISO, "%d eventos antigos do log foram descartados (muito tempo sem internet)", p);
   }
   int enviados = 0;
-  while (evQtd > 0 && enviados < 4) {  // no máximo 4 por volta, para não travar o loop
+  while (evQtd > 0 && enviados < 1) {  // 1 por volta: o comando do portão sempre passa na frente
     Evento& e = eventos[evIni];
     long long ts = e.epochMs ? e.epochMs : agoraMs() - (long long)(millis() - e.ms);
 
@@ -812,6 +812,42 @@ void processarComando(const String& id, const String& nome, const String& acao, 
   apagarComando(id);
 }
 
+// Processa um objeto { id: {uid, nome, acao, ts}, ... } (do mais antigo para o mais novo)
+void processarLista(JsonObject lista) {
+  for (JsonPair kv : lista) {
+    if (!kv.value().is<JsonObject>()) continue;
+    JsonObject c = kv.value().as<JsonObject>();
+    String id = kv.key().c_str();
+    String nome = c["nome"] | "?";
+    String acao = c["acao"] | "";
+    long long ts = (long long)(c["ts"] | 0.0);
+    processarComando(id, nome, acao, ts);
+  }
+}
+
+// Usa o comando que JÁ CHEGOU pela escuta (sem ler o banco de novo): pulso na hora.
+// Devolve false se não deu para entender o evento (aí cai na releitura normal).
+bool processarEventoDaEscuta() {
+  if (stream.dataTypeEnum() == firebase_rtdb_data_type_null) return true;  // apagaram um comando
+  if (stream.dataTypeEnum() != firebase_rtdb_data_type_json) return false;
+  String caminho = stream.dataPath();
+  String dados = stream.to<FirebaseJson>().raw();
+  JsonDocument doc;
+  if (deserializeJson(doc, dados) || !doc.is<JsonObject>()) return false;
+  if (caminho == "/") {  // lista inteira (ao começar a escutar)
+    processarLista(doc.as<JsonObject>());
+    return true;
+  }
+  // um comando novo: caminho "/<id>" (sem outra barra)
+  if (caminho.length() > 1 && caminho.indexOf('/', 1) < 0) {
+    JsonDocument um;
+    um[caminho.substring(1)] = doc.as<JsonObject>();
+    processarLista(um.as<JsonObject>());
+    return true;
+  }
+  return false;
+}
+
 bool checarComandos() {
   if (!Firebase.RTDB.getJSON(&fbdo, "/comandos")) {
     String erro = fbdo.errorReason();
@@ -830,15 +866,7 @@ bool checarComandos() {
     return true;
   }
 
-  // Processa do mais antigo para o mais novo (chaves do push são ordenadas)
-  for (JsonPair kv : doc.as<JsonObject>()) {
-    JsonObject c = kv.value().as<JsonObject>();
-    String id = kv.key().c_str();
-    String nome = c["nome"] | "?";
-    String acao = c["acao"] | "";
-    long long ts = (long long)(c["ts"] | 0.0);
-    processarComando(id, nome, acao, ts);
-  }
+  processarLista(doc.as<JsonObject>());
   return true;
 }
 
@@ -927,7 +955,10 @@ void cuidarFirebase() {
     ultimaFalhaStream = millis();
   }
   if (stream.streamTimeout()) ultimaFalhaStream = millis();
-  if (stream.streamAvailable()) precisaChecar = true;
+  if (stream.streamAvailable()) {
+    if (processarEventoDaEscuta()) ultimoSucessoFirebase = millis();
+    else precisaChecar = true;  // evento estranho: confere lendo o banco
+  }
 
   // Escuta com problema no último minuto: relê /comandos a cada 3 s em vez de 30 s
   bool escutaInstavel = ultimaFalhaStream != 0 && millis() - ultimaFalhaStream < 60000;

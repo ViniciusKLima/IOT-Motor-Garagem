@@ -96,7 +96,7 @@ export interface ItemHistorico {
 }
 
 /** ESP32 sem dar sinal por mais que isso = offline. */
-const OFFLINE_APOS_MS = 15000;
+const OFFLINE_APOS_MS = 30000;  // o ESP32 avisa a cada 10 s
 /** Tempo máximo esperando o ESP32 confirmar um comando no /historico. */
 const ESPERA_CONFIRMACAO_MS = 12000;
 /** O portão leva 9 s para abrir ou fechar por completo (medido em 25/11/2026). */
@@ -136,13 +136,15 @@ export class PortaoService {
   readonly entrando = signal(false);
   /** Navegador conectado ao Firebase (.info/connected). */
   readonly conectado = signal(false);
+  /** Desde quando o Firebase está desconectado (para não piscar o aviso na abertura). */
+  private readonly desconectadoDesde = signal(Date.now());
   private readonly offset = signal(0);
   private readonly relogio = signal(Date.now());
   readonly estado = signal<EstadoEsp | null>(null);
   readonly config = signal<ConfigApp>(CONFIG_PADRAO);
   readonly historico = signal<ItemHistorico[]>([]);
   readonly historicoCarregado = signal(false);
-  readonly pendente = signal<{ id: string; desde: number } | null>(null);
+  readonly pendente = signal<{ id: string; desde: number; tsServidor: number } | null>(null);
   /** Histórico da aba Histórico (pode ser filtrado por dia). */
   readonly historicoTela = signal<ItemHistorico[]>([]);
   readonly historicoTelaCarregado = signal(false);
@@ -157,6 +159,11 @@ export class PortaoService {
   // ---------- derivados ----------
   /** "Agora" no relógio do servidor (não depende da hora do celular). */
   readonly agoraServidor = computed(() => this.relogio() + this.offset());
+
+  /** Sem falar com o Firebase há mais de 5 s: mostra o caminho pelo controle local. */
+  readonly semInternet = computed(
+    () => this.configurado && !this.conectado() && this.relogio() - this.desconectadoDesde() > 5000,
+  );
 
   /** Logado E na lista de permitidos. */
   readonly liberado = computed(() => !!this.usuario() && !!this.acesso());
@@ -175,9 +182,10 @@ export class PortaoService {
 
   /** Reproduz os pulsos executados (do mais antigo ao mais novo). */
   private readonly reproducao = computed(() => {
+    // Só pulsos CONFIRMADOS pelo ESP32 (nada de animar antes da hora)
     const pulsos = this.historico()
       .filter((h) => h.resultado === 'ok')
-      .slice()
+      .map((h) => ({ id: h.id, ts: h.ts }))
       .sort((a, b) => a.ts - b.ts);
     return reproduzir(pulsos, this.cursoMs());
   });
@@ -215,7 +223,11 @@ export class PortaoService {
     this.db = getDatabase(app);
     const db = this.db;
 
-    onValue(ref(db, '.info/connected'), (s) => this.conectado.set(s.val() === true));
+    onValue(ref(db, '.info/connected'), (s) => {
+      const ok = s.val() === true;
+      if (!ok && this.conectado()) this.desconectadoDesde.set(Date.now());
+      this.conectado.set(ok);
+    });
     onValue(ref(db, '.info/serverTimeOffset'), (s) => this.offset.set(Number(s.val()) || 0));
 
     // Volta do login por redirecionamento (celular / app instalado)
@@ -431,7 +443,7 @@ export class PortaoService {
     if (!this.db || !u || !a || this.pendente()) return 'erro';
     const novo = push(ref(this.db, 'comandos'));
     this.erroComando.set(null);
-    this.pendente.set({ id: novo.key!, desde: Date.now() });
+    this.pendente.set({ id: novo.key!, desde: Date.now(), tsServidor: Date.now() + this.offset() });
     const comando: Record<string, string | number> = { uid: u.uid, nome: a.nome, acao: 'acionar', ts: Date.now() + this.offset() };
     if (pin) comando['pin'] = pin;
     try {
