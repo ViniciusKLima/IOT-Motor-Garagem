@@ -30,6 +30,6 @@ O iPhone **não** mostra o dBm de verdade no WiFiman sem equipamento UniFi, ent�
 |---|---|---|---|
 | No motor (condição do portão **a confirmar**) | −77 / −75 | 0 em 18 min | Estável. Faixa "no limite", mas suficiente; sem repetidor por ora. |
 | No motor, sem repetidor (25/11, instalado) | −87 / −78 | várias | Quedas e atraso; motivou o repetidor. |
-| No motor, com repetidor (`-EXT`) | **a medir** |  |  |
+| No motor, com repetidor (`-EXT`), 29/11 | −72 / −61 | 0 nos primeiros minutos | Conecta em 3–4 s. Comandos chegaram em 0,9 a 3,9 s (3 testes); 1 timeout do Firebase. Acompanhar por 1 dia. |
 | Portão fechado |  |  |  |
 | Portão aberto |  |  |  |
