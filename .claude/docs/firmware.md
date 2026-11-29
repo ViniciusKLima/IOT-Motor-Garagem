@@ -36,14 +36,15 @@ O que faz: escuta `/comandos` (stream + releitura a cada 30 s), valida (hora NTP
 - `/estado` também traz: `fw`, `uptimeS`, `reinicio`, `quedasWifi`, `foraWifiS`, `pulsos`, `ultimoPulsoTs`, `errosFirebase`, `heap`, `ip`.
 - No site: tocar no chip **"ESP32 online/offline"** → tela **Diagnóstico** (situação, ficha técnica, ajuda "o portão não abriu?" e o log com filtro "Avisos e erros").
 
-## Wi-Fi de emergência (firmware 1.2.0)
-- Se ficar **1 min sem Wi-Fi** (inclusive logo ao ligar), o ESP32 cria a rede **`Portao-ESP32`** (senha = `OTA_PASSWORD` do `secrets.h`).
-- No celular, conectar nela e abrir **http://192.168.4.1**: estado (Wi-Fi, sinal, Firebase, hora, quedas, pulsos, reinício) e os **últimos 60 eventos**. Atualiza a cada 5 s. **Somente leitura** (não aciona o portão).
-- Desliga sozinho depois de **5 min** conectado com Firebase ok. Com internet, a mesma página abre pelo IP da casa (aparece no Diagnóstico do site).
-- Limitação: enquanto o ESP32 procura o roteador, ele pode trocar de canal e o celular cair dessa rede por alguns segundos; é só reconectar.
+## Rede própria do ESP32 (firmware 1.4.0; substituiu o "Wi-Fi de emergência" da 1.2.0)
+- Rede **`Portao-ESP32`**, **oculta** e **sempre ligada**, senha = `OTA_PASSWORD` do `secrets.h`. No iPhone: Ajustes → Wi-Fi → **Outra…** → nome `Portao-ESP32`, segurança WPA2, a senha.
+- Página **http://192.168.4.1**: botão **"Acionar portão"** (um pulso no BOT, respeita os 2 s entre toques) + estado + últimos 60 eventos.
+- O botão **só funciona para quem está conectado na rede do ESP32** (pelo IP da casa a página abre, mas o acionamento é recusado). Serve para abrir **sem internet**.
+- Acionamentos feitos assim entram no log e vão para o **Histórico** do site como **"Wi-Fi do ESP32"** quando a internet voltar (até 10 guardados).
+- Limitação: o canal da rede própria acompanha o da rede em que o ESP32 está; quando ele troca de rede ou procura o roteador, o celular pode cair da `Portao-ESP32` por alguns segundos.
 
 ## Duas redes e releitura rápida (firmware 1.3.0)
-- `secrets.h`: `WIFI_SSID`/`WIFI_PASSWORD` = **repetidor** (`-EXT`, principal) e `WIFI_SSID2`/`WIFI_PASSWORD2` = **roteador** (reserva, opcional).
+- `secrets.h`: `WIFI_SSID`/`WIFI_PASSWORD` = **repetidor** (`-EXT`, principal), `WIFI_SSID2`/`WIFI_PASSWORD2` = **roteador** (reserva) e `WIFI_SSID3`/`WIFI_PASSWORD3` = **roteador do celular (4G)**, **último recurso** (1.4.0): só é usado se nenhuma rede da casa aparecer, e a cada 2 min o ESP32 confere se a casa voltou para sair do 4G.
 - Ao ligar e a cada nova tentativa, o ESP32 faz um scan e entra na rede conhecida de **sinal mais forte**; se nenhuma aparecer, alterna entre elas.
 - Conectado com sinal **< −75 dBm**: a cada 10 min confere se a outra rede está **≥ 10 dB melhor** e troca.
 - Se a escuta de comandos cair, relê `/comandos` a cada **3 s** por 1 min (antes eram 30 s), para o toque não chegar "antigo".

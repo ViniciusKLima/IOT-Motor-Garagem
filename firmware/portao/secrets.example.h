@@ -14,6 +14,12 @@
 #define WIFI_SSID2 "NOME_DA_REDE"
 #define WIFI_PASSWORD2 "SENHA_DA_REDE"
 
+// Último recurso (opcional): roteador do celular (4G). Só é usado se nenhuma rede
+// da casa aparecer; volta para a casa sozinho quando ela reaparecer.
+// ATENÇÃO: o nome tem que ser IGUAL ao do celular (maiúsculas/minúsculas importam).
+#define WIFI_SSID3 "NOME_DO_ROTEADOR_DO_CELULAR"
+#define WIFI_PASSWORD3 "SENHA_DO_ROTEADOR_DO_CELULAR"
+
 // Firebase (Console > Configurações do projeto)
 #define API_KEY "COLE_A_API_KEY"
 #define DATABASE_URL "https://iot-motor-garagem-default-rtdb.firebaseio.com"

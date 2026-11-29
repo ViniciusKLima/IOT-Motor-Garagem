@@ -49,7 +49,7 @@
 
 #include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.3.0";
+const char* FW_VERSAO = "1.4.0";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -99,9 +99,7 @@ const unsigned long TROCA_INTERVALO_MS = 10UL * 60UL * 1000UL;
 const unsigned long CHECAGEM_RAPIDA_MS = 3000;
 
 // Wi-Fi de emergência (página de log no próprio ESP32)
-const char* AP_SSID = "Portao-ESP32";            // senha: OTA_PASSWORD (secrets.h)
-const unsigned long AP_LIGA_SEM_WIFI_MS = 60000;           // liga após 1 min sem Wi-Fi
-const unsigned long AP_DESLIGA_ESTAVEL_MS = 5UL * 60UL * 1000UL;  // desliga após 5 min estável
+const char* AP_SSID = "Portao-ESP32";  // rede própria, OCULTA e sempre ligada; senha: OTA_PASSWORD (secrets.h)
 
 // ======================================================
 // ESTADO
@@ -154,11 +152,15 @@ unsigned long ultimaFalhaStream = 0;  // para a releitura rápida de /comandos
 struct Rede {
   const char* ssid;
   const char* senha;
+  bool ultimoRecurso;  // true = só usa se nenhuma rede da casa aparecer (ex.: 4G do celular)
 };
 const Rede REDES[] = {
-  {WIFI_SSID, WIFI_PASSWORD},
+  {WIFI_SSID, WIFI_PASSWORD, false},
 #ifdef WIFI_SSID2
-  {WIFI_SSID2, WIFI_PASSWORD2},
+  {WIFI_SSID2, WIFI_PASSWORD2, false},
+#endif
+#ifdef WIFI_SSID3
+  {WIFI_SSID3, WIFI_PASSWORD3, true},
 #endif
 };
 const int QTD_REDES = sizeof(REDES) / sizeof(REDES[0]);
@@ -397,10 +399,14 @@ int melhorRede(int* rssiMelhor, int* rssiDe) {
     }
   }
   WiFi.scanDelete();
-  for (int r = 0; r < QTD_REDES; r++) {
-    if (rssiDe[r] > -1000 && rssiDe[r] > melhorRssi) {
-      melhorRssi = rssiDe[r];
-      melhor = r;
+  // 1º: a melhor rede da casa; 2º: só se nenhuma da casa aparecer, a de último recurso
+  for (int passo = 0; passo < 2 && melhor < 0; passo++) {
+    for (int r = 0; r < QTD_REDES; r++) {
+      if (REDES[r].ultimoRecurso != (passo == 1)) continue;
+      if (rssiDe[r] > -1000 && rssiDe[r] > melhorRssi) {
+        melhorRssi = rssiDe[r];
+        melhor = r;
+      }
     }
   }
   *rssiMelhor = melhorRssi;
@@ -425,11 +431,12 @@ void conectarMelhorRede() {
 
 void iniciarWifi() {
   WiFi.persistent(false);
-  WiFi.mode(WIFI_STA);
+  WiFi.mode(WIFI_AP_STA);  // cliente da casa + rede própria oculta
   WiFi.setHostname("portao-esp32");
   WiFi.onEvent(eventoWifi);
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);  // resposta mais rápida e conexão mais estável
+  ligarRedePropria();
   conectarMelhorRede();
   ultimaTentativaWifi = millis();
   wifiForaDesde = millis();
@@ -437,14 +444,18 @@ void iniciarWifi() {
 
 // Conectado mas com sinal ruim: a outra rede conhecida está bem melhor? Então troca.
 void conferirTrocaDeRede() {
-  if (QTD_REDES < 2 || WiFi.RSSI() >= SINAL_TROCA_DBM) return;
-  if (ultimaConferenciaTroca != 0 && millis() - ultimaConferenciaTroca < TROCA_INTERVALO_MS) return;
+  bool noUltimoRecurso = REDES[redeAtual].ultimoRecurso;
+  if (QTD_REDES < 2 || (!noUltimoRecurso && WiFi.RSSI() >= SINAL_TROCA_DBM)) return;
+  // no 4G do celular, confere a cada 2 min se a rede da casa voltou
+  unsigned long intervalo = noUltimoRecurso ? 2UL * 60UL * 1000UL : TROCA_INTERVALO_MS;
+  if (ultimaConferenciaTroca != 0 && millis() - ultimaConferenciaTroca < intervalo) return;
   ultimaConferenciaTroca = millis();
   int rssiDe[4];
   int rssi = -1000;
   int atual = WiFi.RSSI();
   int r = melhorRede(&rssi, rssiDe);
-  if (r >= 0 && r != redeAtual && rssi >= atual + TROCA_GANHO_DBM) {
+  bool voltarParaCasa = noUltimoRecurso && r >= 0 && !REDES[r].ultimoRecurso;
+  if (r >= 0 && r != redeAtual && (voltarParaCasa || rssi >= atual + TROCA_GANHO_DBM)) {
     logar(INFO, "Trocando de rede: \"%s\" (%d dBm) -> \"%s\" (%d dBm)", REDES[redeAtual].ssid, atual, REDES[r].ssid,
           rssi);
     redeAtual = r;
@@ -518,12 +529,22 @@ void cuidarWifi() {
 }
 
 // ======================================================
-// WI-FI DE EMERGÊNCIA + PÁGINA DE LOG (somente leitura)
+// REDE PRÓPRIA DO ESP32 (OCULTA, SEMPRE LIGADA)
+// Nome: Portao-ESP32 (oculta: no celular, Wi-Fi > Outra rede > digitar o nome)
+// Senha: OTA_PASSWORD (secrets.h). Página: http://192.168.4.1
+// - Mostra estado e log (também abre pelo IP da casa, só leitura).
+// - Botão "Acionar portão": SÓ funciona para quem está conectado na rede do
+//   ESP32 (pelo IP da casa ele recusa). Serve para abrir sem internet.
 // ======================================================
 
 WebServer servidor(80);
 bool servidorIniciado = false;
-bool apLigado = false;
+
+// Acionamentos feitos sem internet: vão para /historico quando o Firebase voltar
+const int LOCAIS_MAX = 10;
+unsigned long locaisMs[LOCAIS_MAX];
+long long locaisEpoch[LOCAIS_MAX];
+int locaisQtd = 0;
 
 String escapar(const char* t) {
   String r;
@@ -536,21 +557,35 @@ String escapar(const char* t) {
   return r;
 }
 
+bool pedidoPelaRedeDoEsp() {
+  return servidor.client().localIP() == WiFi.softAPIP();
+}
+
 const char* motivoReinicio();
 
 void paginaLog() {
   bool ok = WiFi.status() == WL_CONNECTED;
+  bool local = pedidoPelaRedeDoEsp();
+  String aviso = servidor.hasArg("ok") ? "Pulso dado no portao." : (servidor.hasArg("espera") ? "Aguarde 2 s entre toques." : "");
   String h;
   h.reserve(12000);
   h += "<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'>"
-       "<meta name='viewport' content='width=device-width,initial-scale=1'><meta http-equiv='refresh' content='5'>"
-       "<title>Portao - log</title><style>body{font-family:system-ui,sans-serif;background:#12161c;color:#e8ecf1;"
+       "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+       "<title>Portao - ESP32</title><style>body{font-family:system-ui,sans-serif;background:#12161c;color:#e8ecf1;"
        "margin:0;padding:16px}h1{font-size:22px;margin:0 0 12px}.c{background:#1b212a;border-radius:14px;padding:14px;"
        "margin:0 0 12px;font-size:14px;line-height:1.6}.k{color:#9aa6b2}ol{list-style:none;margin:0;padding:0}"
        "li{padding:8px 10px;border-left:3px solid transparent;border-top:1px solid #2a3340;font-size:13px}"
        "li.aviso{border-left-color:#ffc24d}li.erro{border-left-color:#ff8a7a}.t{color:#9aa6b2;margin-right:8px}"
-       "</style></head><body><h1>Portao - ESP32</h1><div class='c'>";
-  h += "<b style='color:" + String(ok ? "#5ee0a0" : "#ff8a7a") + "'>" +
+       ".b{display:block;width:100%;height:64px;border:0;border-radius:16px;background:#7ab8ff;color:#0b1014;"
+       "font-size:18px;font-weight:700;margin:0 0 8px}.m{color:#5ee0a0;margin:0 0 12px;font-weight:600}"
+       "a{color:#7ab8ff}</style></head><body><h1>Portao - ESP32</h1>";
+  if (local) {
+    h += "<form method='POST' action='/acionar'><button class='b' type='submit'>Acionar portao</button></form>"
+         "<p class='k' style='font-size:12px;margin:0 0 12px'>Um toque = um aperto no botao do motor (abre, para ou fecha)."
+         " Sem fotocelula: confira se o caminho esta livre.</p>";
+  }
+  if (aviso.length()) h += "<p class='m'>" + aviso + "</p>";
+  h += "<div class='c'><b style='color:" + String(ok ? "#5ee0a0" : "#ff8a7a") + "'>" +
        String(ok ? "Wi-Fi conectado" : "SEM Wi-Fi (tentando)") + "</b><br>";
   h += "<span class='k'>Rede:</span> " + (ok ? WiFi.SSID() : String("--")) + "<br>";
   h += "<span class='k'>Sinal:</span> " + (ok ? String(WiFi.RSSI()) + " dBm" : String("--")) + " &nbsp; ";
@@ -574,42 +609,49 @@ void paginaLog() {
     String nivel = String(p1 + 1).substring(0, p2 - p1 - 1);
     h += "<li class='" + nivel + "'><span class='t'>" + quando + "</span>" + escapar(p2 + 1) + "</li>";
   }
-  h += "</ol></div><p class='k' style='font-size:12px'>Atualiza a cada 5 s. Somente leitura.</p></body></html>";
+  h += "</ol></div><p class='k' style='font-size:12px'><a href='/'>Atualizar</a></p></body></html>";
   servidor.send(200, "text/html; charset=utf-8", h);
+}
+
+void acionarLocal() {
+  if (!pedidoPelaRedeDoEsp()) {
+    servidor.send(403, "text/plain; charset=utf-8", "So funciona conectado na rede do ESP32 (Portao-ESP32).");
+    return;
+  }
+  servidor.sendHeader("Location", "/");
+  if (jaPulsou && millis() - ultimoPulso < INTERVALO_MIN_MS) {
+    servidor.sendHeader("Location", "/?espera=1");
+    servidor.send(303);
+    return;
+  }
+  darPulso();
+  logar(INFO, "PULSO pelo Wi-Fi proprio do ESP32 (%s)", WiFi.status() == WL_CONNECTED ? "com internet" : "sem internet");
+  if (locaisQtd < LOCAIS_MAX) {
+    locaisMs[locaisQtd] = millis();
+    locaisEpoch[locaisQtd] = horaValida() ? agoraMs() : 0;
+    locaisQtd++;
+  }
+  servidor.sendHeader("Location", "/?ok=1");
+  servidor.send(303);
 }
 
 void iniciarServidor() {
   if (servidorIniciado) return;
-  servidor.on("/", paginaLog);
+  servidor.on("/", HTTP_GET, paginaLog);
+  servidor.on("/acionar", HTTP_POST, acionarLocal);
   servidor.begin();
   servidorIniciado = true;
 }
 
-void ligarAp() {
-  if (apLigado) return;
-  WiFi.mode(WIFI_AP_STA);
-  WiFi.softAP(AP_SSID, OTA_PASSWORD);
-  apLigado = true;
+void ligarRedePropria() {
+  // canal 1, oculta (ssid_hidden = 1), até 4 aparelhos. Com Wi-Fi conectado,
+  // o canal acompanha o do roteador automaticamente.
+  WiFi.softAP(AP_SSID, OTA_PASSWORD, 1, 1, 4);
   iniciarServidor();
-  logar(AVISO, "Wi-Fi de emergencia LIGADO: rede %s, abra http://192.168.4.1", AP_SSID);
-}
-
-void desligarAp() {
-  if (!apLigado) return;
-  WiFi.softAPdisconnect(true);
-  WiFi.mode(WIFI_STA);
-  apLigado = false;
-  logar(INFO, "Wi-Fi de emergencia desligado (conexao estavel ha 5 min)");
+  logar(INFO, "Rede propria %s ligada (oculta), pagina http://192.168.4.1", AP_SSID);
 }
 
 void cuidarAp() {
-  bool conectado = WiFi.status() == WL_CONNECTED;
-  if (conectado) iniciarServidor();  // a página também abre pelo IP da casa
-  if (!apLigado && !conectado && millis() - wifiForaDesde > AP_LIGA_SEM_WIFI_MS) ligarAp();
-  if (apLigado && conectado && wifiConectadoAntes && Firebase.ready() &&
-      millis() - wifiConectadoDesde > AP_DESLIGA_ESTAVEL_MS) {
-    desligarAp();
-  }
   if (servidorIniciado) servidor.handleClient();
 }
 
@@ -711,6 +753,32 @@ bool gravarHistorico(const String& nome, const char* resultado, const String& co
   if (Firebase.RTDB.pushJSON(&fbdo, "/historico", &j)) return true;
   erroFirebase("gravar historico", fbdo.errorReason());
   return false;
+}
+
+// Acionamentos feitos pela rede própria (sem internet) vão para o Histórico quando der.
+void enviarAcionamentosLocais() {
+  while (locaisQtd > 0) {
+    long long ts = locaisEpoch[0] ? locaisEpoch[0] : agoraMs() - (long long)(millis() - locaisMs[0]);
+    JsonDocument d;
+    d["nome"] = "Wi-Fi do ESP32";
+    d["acao"] = "acionar";
+    d["ts"] = ts;
+    d["resultado"] = "ok";
+    d["comandoId"] = "local";
+    String s;
+    serializeJson(d, s);
+    FirebaseJson j;
+    j.setJsonData(s);
+    if (!Firebase.RTDB.pushJSON(&fbdo, "/historico", &j)) {
+      erroFirebase("gravar acionamento local", fbdo.errorReason());
+      return;
+    }
+    for (int i = 1; i < locaisQtd; i++) {
+      locaisMs[i - 1] = locaisMs[i];
+      locaisEpoch[i - 1] = locaisEpoch[i];
+    }
+    locaisQtd--;
+  }
 }
 
 void apagarComando(const String& id) {
@@ -876,6 +944,7 @@ void cuidarFirebase() {
     if (publicarEstado()) ultimoSucessoFirebase = millis();
   }
 
+  enviarAcionamentosLocais();
   enviarLogs();
 }
 
