@@ -9,6 +9,8 @@
   - Dá um PULSO de 500 ms no relé (GPIO 26) = apertar a botoeira (BOT)
     da central Rossi. A central alterna abrir / parar / fechar.
   - Grava o resultado em /historico e apaga o comando.
+  - SENSOR REED no GPIO 27 (ímã perto = FECHADO): publica /estado/sensorFechado
+    na hora que muda e grava "fechadoAntes" em cada pulso do /historico.
   - Publica /estado a cada 5 s: é o "ESP32 online" do site, com dados
     técnicos (sinal, tempo ligado, motivo do reinício, quedas de Wi-Fi...).
   - LOG TÉCNICO em /logs (últimos 200 eventos): ligou, reiniciou e por quê,
@@ -49,7 +51,7 @@
 
 #include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.5.0";
+const char* FW_VERSAO = "1.6.0";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -68,10 +70,12 @@ const unsigned long INTERVALO_MIN_MS = 2000; // entre dois pulsos
 const long long IDADE_MAX_MS = 10000;        // comando mais velho que isso é recusado
 const long long FUTURO_MAX_MS = 5000;        // tolerância de relógio para o futuro
 
-// Sensor reed (FUTURO). Deixe -1 enquanto não estiver instalado.
+// Sensor reed (instalado em 05/12/2026). Deixe -1 se for tirado.
 // Ligação: reed entre o pino e o GND (usa INPUT_PULLUP, sem resistor).
-// Ex.: const int SENSOR_PIN = 27;
-const int SENSOR_PIN = -1;
+// Ímã perto (sensor ATIVO) = portão FECHADO; ímã afastado = NÃO fechado.
+const int SENSOR_PIN = 27;
+// Tempo estável antes de aceitar a mudança (filtra tremida/ruído de ferro e motor).
+const unsigned long SENSOR_DEBOUNCE_MS = 400;
 // Com sensor: se o portão estava fechado e continuar fechado tanto tempo
 // depois do pulso, registra "pulso dado mas o portão não saiu do lugar".
 const unsigned long SENSOR_CONFIRMA_MS = 5000;
@@ -180,6 +184,10 @@ bool sensorBruto = false;
 unsigned long sensorMudouEm = 0;
 bool sensorMudou = false;
 bool conferirSensorAposPulso = false;
+long long sensorTsEpoch = 0;          // quando mudou (hora real, se houver NTP)
+unsigned long sensorTrocas = 0;       // quantas vezes mudou desde que ligou (muitas = sensor mal posicionado)
+bool pulsoFechadoAntes = false;       // sensor no instante do último pulso (vai no histórico)
+bool pulsoTemSensor = false;
 
 // ======================================================
 // HORA (NTP)
@@ -335,6 +343,8 @@ void releDesligadoSeguro() {
 
 void darPulso() {
   Serial.println(">>> PULSO no rele (BOT)");
+  bool fechadoNoPulso = sensorFechado;
+  bool temSensorNoPulso = (SENSOR_PIN >= 0 && sensorLido);
   digitalWrite(RELE_PIN, RELE_LIGA);
   delay(PULSO_MS);
   digitalWrite(RELE_PIN, RELE_DESLIGA);
@@ -342,6 +352,8 @@ void darPulso() {
   ultimoPulsoEpochMs = horaValida() ? agoraMs() : 0;
   jaPulsou = true;
   pulsos++;
+  pulsoTemSensor = temSensorNoPulso;
+  pulsoFechadoAntes = fechadoNoPulso;
   // Com sensor: se estava fechado, confere se saiu do lugar
   conferirSensorAposPulso = (SENSOR_PIN >= 0 && sensorLido && sensorFechado);
 }
@@ -596,6 +608,10 @@ void paginaLog() {
   h += "<span class='k'>Ligado ha:</span> " + duracao(millis()) + " &nbsp; ";
   h += "<span class='k'>Quedas de Wi-Fi:</span> " + String(wifiQuedas) + "<br>";
   h += "<span class='k'>Pulsos:</span> " + String(pulsos) + " &nbsp; ";
+  if (SENSOR_PIN >= 0 && sensorLido) {
+    h += "<span class='k'>Sensor do portao:</span> " + String(sensorFechado ? "FECHADO" : "aberto (fora do fechado)") +
+         " &nbsp; <span class='k'>Trocas:</span> " + String(sensorTrocas) + "<br>";
+  }
   h += "<span class='k'>Firmware:</span> " + String(FW_VERSAO) + "<br>";
   h += "<span class='k'>Ultimo reinicio:</span> " + String(motivoReinicio()) + "</div>";
   h += "<div class='c' style='padding:0'><ol>";
@@ -691,11 +707,15 @@ void cuidarSensor() {
     sensorBruto = fechadoAgora;
     sensorMudouEm = millis();
   }
-  if (millis() - sensorMudouEm > 300 && (!sensorLido || sensorBruto != sensorFechado)) {
+  if (millis() - sensorMudouEm > SENSOR_DEBOUNCE_MS && (!sensorLido || sensorBruto != sensorFechado)) {
+    bool primeira = !sensorLido;
     sensorFechado = sensorBruto;
     sensorLido = true;
     sensorMudou = true;
-    logar(INFO, "Sensor: portao %s", sensorFechado ? "FECHADO" : "saiu da posicao fechado");
+    sensorTsEpoch = horaValida() ? agoraMs() : 0;
+    if (!primeira) sensorTrocas++;
+    logar(INFO, "Sensor: portao %s%s", sensorFechado ? "FECHADO (sensor ativo)" : "ABERTO / fora do fechado (sensor separado)",
+          primeira ? " [leitura inicial]" : "");
   }
   if (conferirSensorAposPulso && millis() - ultimoPulso > SENSOR_CONFIRMA_MS) {
     conferirSensorAposPulso = false;
@@ -750,6 +770,8 @@ bool gravarHistorico(const String& nome, const char* resultado, const String& co
   j.set("ts/.sv", "timestamp");  // hora do servidor
   j.set("resultado", resultado);
   j.set("comandoId", comandoId);
+  // Com sensor: como estava o portão no instante do pulso (o site usa para não errar abrir/fechar)
+  if (strcmp(resultado, "ok") == 0 && pulsoTemSensor) j.set("fechadoAntes", pulsoFechadoAntes);
   if (Firebase.RTDB.pushJSON(&fbdo, "/historico", &j)) return true;
   erroFirebase("gravar historico", fbdo.errorReason());
   return false;
@@ -887,7 +909,11 @@ bool publicarEstado() {
   if (ultimoPulsoEpochMs) d["ultimoPulsoTs"] = ultimoPulsoEpochMs;
   d["errosFirebase"] = errosFirebase;
   d["heap"] = ESP.getFreeHeap();
-  if (SENSOR_PIN >= 0 && sensorLido) d["sensorFechado"] = sensorFechado;
+  if (SENSOR_PIN >= 0 && sensorLido) {
+    d["sensorFechado"] = sensorFechado;
+    d["sensorTrocas"] = sensorTrocas;
+    if (sensorTsEpoch) d["sensorTs"] = sensorTsEpoch;
+  }
   String s;
   serializeJson(d, s);
   FirebaseJson j;

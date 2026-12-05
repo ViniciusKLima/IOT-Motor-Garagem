@@ -39,7 +39,7 @@ const COR = {
         <div class="dica" [class.erro]="!!srv.erroComando()" aria-live="polite">{{ dica() }}</div>
       </div>
 
-      @if (!srv.config().sensorInstalado) {
+      @if (!srv.sensorInstalado()) {
         <div class="aviso">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#FFC24D" stroke-width="2"
                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

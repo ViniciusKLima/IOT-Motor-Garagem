@@ -19,9 +19,9 @@
 ## Dados (Realtime Database)
 ```
 /permitidos/{email}  { nome }                                          <- console (cada um lê só o seu)
-/config              { sensorInstalado: false, tempoCursoMs }          <- console
+/config              { sensorInstalado: true, tempoCursoMs }          <- console
 /comandos/{pushId}   { uid, nome, acao: "acionar", ts }                <- app (ts = relógio do servidor)
-/estado              { visto, rssi, ultimoComandoTs, sensorFechado? }  <- ESP32
+/estado              { visto, rssi, ultimoComandoTs, sensorFechado, sensorTs, sensorTrocas }  <- ESP32
 /historico/{pushId}  { nome, acao, ts, resultado }                     <- ESP32 ao executar
 /logs/{0..199}       { n, ts, nivel, msg, up }                         <- ESP32 (log técnico, anel)
 ```
@@ -64,4 +64,5 @@ Link: https://claude.ai/artifact/5AY6BDTKsBkCRKN25QdbL9 (tema escuro, 390×844).
   - `resultado`: `"ok"` quando deu o pulso; qualquer outro texto curto quando recusou (ex.: `"comando antigo"`, `"sem hora"`). Só `"ok"` conta para a estimativa.
   - `comandoId`: a chave do comando em `/comandos`. O app usa para confirmar o toque (sem ela, mostra "O ESP32 não confirmou" depois de 12 s).
 - Depois, **apagar** `/comandos/{id}`.
+- **Sensor reed (05/12/2026):** `/estado/sensorFechado` (true = fechado). O site manda nele: sensor ativo = **Fechado**, mesmo que tenha fechado pelo controle; sensor separado com estimativa "fechado" = **Aberto** (abriram pelo controle). Pulsos `ok` do histórico trazem `fechadoAntes` para realinhar a estimativa. O aviso de "sensor não instalado" some (`config/sensorInstalado` ou leitura presente).
 - Estado estimado: o app reproduz os pulsos `"ok"` do histórico (últimos 50), começando de "fechado", com `config/tempoCursoMs` como tempo de curso. Controle remoto não entra; por isso é **estimado** até o reed.

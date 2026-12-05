@@ -1,5 +1,5 @@
 // ============================================================
-// ESTIMATIVA DO ESTADO DO PORTÃO (sem sensor)
+// ESTIMATIVA DO ESTADO DO PORTÃO (movimento) + sensor de fechado
 //
 // A central Rossi alterna a cada pulso no BOT:
 //   fechado --pulso--> abrindo --(tempo de curso)--> aberto
@@ -9,8 +9,10 @@
 //
 // O app reproduz essa máquina a partir do /historico (pulsos que o ESP32
 // realmente executou, de qualquer pessoa). Começa supondo "fechado".
-// Controles remotos não aparecem no histórico, por isso é só uma ESTIMATIVA
-// até o sensor reed ser instalado.
+// Controles remotos não aparecem no histórico. Por isso o sensor reed (portão
+// FECHADO ou não) corrige a estimativa: cada pulso do histórico traz
+// `fechadoAntes` (como o sensor estava na hora do pulso) e a máquina se
+// realinha com isso antes de aplicar o pulso.
 // ============================================================
 
 export type Destino = 'aberto' | 'fechado';
@@ -52,8 +54,20 @@ export function assentar(m: Movimento, t: number, cursoMs: number): Movimento {
 }
 
 /** Aplica um pulso no BOT no instante t. */
-export function pulso(m: Movimento, t: number, cursoMs: number): { m: Movimento; acao: AcaoPulso } {
-  const s = assentar(m, t, cursoMs);
+export function pulso(
+  m: Movimento,
+  t: number,
+  cursoMs: number,
+  fechadoAntes?: boolean,
+): { m: Movimento; acao: AcaoPulso } {
+  let s = assentar(m, t, cursoMs);
+  if (fechadoAntes === true) {
+    // O sensor dizia "fechado": o portão estava fechado (mesmo que tenha sido fechado pelo controle).
+    s = { abertura: 0, destino: 'fechado', movendo: false, desde: t };
+  } else if (fechadoAntes === false && !s.movendo && s.abertura <= 0) {
+    // O sensor dizia "não fechado", mas a estimativa achava fechado: alguém abriu pelo controle.
+    s = { abertura: 1, destino: 'aberto', movendo: false, desde: t };
+  }
   if (s.movendo) {
     return {
       m: { abertura: aberturaEm(s, t, cursoMs), destino: s.destino, movendo: false, desde: t },
@@ -80,13 +94,13 @@ export function faseEm(m: Movimento, t: number, cursoMs: number): Fase {
 
 /** Reproduz uma lista de pulsos (em ordem crescente de tempo). */
 export function reproduzir(
-  pulsos: { id: string; ts: number }[],
+  pulsos: { id: string; ts: number; fechadoAntes?: boolean }[],
   cursoMs: number,
 ): { m: Movimento; acoes: Map<string, AcaoPulso> } {
   let m = INICIAL;
   const acoes = new Map<string, AcaoPulso>();
   for (const p of pulsos) {
-    const r = pulso(m, p.ts, cursoMs);
+    const r = pulso(m, p.ts, cursoMs, p.fechadoAntes);
     m = r.m;
     acoes.set(p.id, r.acao);
   }

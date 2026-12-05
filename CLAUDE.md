@@ -11,7 +11,7 @@ Abrir o portão da garagem de casa (motor Rossi, portão de correr) pelo celular
 
 ## Estado atual
 - [x] Em mãos: ESP32 e módulo relé 5 V (com optoacoplador).
-- [ ] Sensor magnético (reed) **ainda não comprado**. Até lá, o estado do portão é **estimado** pelo último comando.
+- [x] Sensor magnético (reed) instalado no GPIO 27 (05/12/2026): ativo = fechado. O site usa o sensor; aberto vs. parado no meio ainda é estimado.
 - [x] Repetidor Wi-Fi instalado perto do portão (rede `-EXT`); firmware 1.3.0 escolhe a rede mais forte. Medir o sinal novo no Diagnóstico.
 - [x] Medir o sinal de Wi-Fi no ponto do motor (`firmware/portao_teste_wifi/`): −75 a −77 dBm, 0 quedas em 18 min. Suficiente, sem repetidor por ora.
 - [x] Borne BOT confirmado com o teste do fio (25/11/2026): BOT + GND aciona o portão.

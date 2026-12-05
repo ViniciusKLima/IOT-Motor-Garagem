@@ -26,7 +26,7 @@ O que faz: escuta `/comandos` (stream + releitura a cada 30 s), valida (hora NTP
 
 ### Configurações no topo do código
 - `RELE_LIGA` (LOW/HIGH), `PULSO_MS` (500), `INTERVALO_MIN_MS` (2000), `IDADE_MAX_MS` (10000).
-- `SENSOR_PIN = -1` até o reed existir; depois colocar o pino (ex.: 27) e, no Firebase, `config/sensorInstalado = true`.
+- `SENSOR_PIN = 27` (reed instalado em 05/12/2026) e `config/sensorInstalado = true`.
 
 ## Log técnico e diagnóstico (firmware 1.1.0)
 - **LED da placa desligado** (`LED_STATUS = false`; mude para `true` para o LED mostrar o estado).
@@ -54,6 +54,14 @@ O que faz: escuta `/comandos` (stream + releitura a cada 30 s), valida (hora NTP
 - O ESP32 usa o comando que **já chega pela escuta** (evento `put` em `/comandos/<id>`) e dá o pulso na hora, **sem reler o banco**. A releitura (30 s, ou 3 s com a escuta instável) fica de reserva.
 - `/estado` a cada **10 s** (antes 5 s) e log enviado **1 evento por volta** do loop: menos tráfego disputando com o comando.
 - Site: **não** anima antes da confirmação (decisão do Vinícius: mostrar só o que aconteceu). Enquanto espera, mostra "Enviado. Aguardando o portão…"; o estado muda quando o ESP32 grava o pulso no histórico. Offline só após 30 s sem sinal.
+
+## Sensor reed de fechado (firmware 1.6.0)
+- Reed entre **GPIO 27 e GND** (`INPUT_PULLUP`). **Ímã perto (sensor ativo) = FECHADO**; ímã afastado = **não fechado**. Filtro de 400 ms contra tremida (ferro e motor em volta).
+- `/estado`: `sensorFechado` (true/false), `sensorTs` (quando mudou), `sensorTrocas` (quantas vezes mudou desde que ligou; número alto sem o portão mexer = sensor mal posicionado). Publica na hora que muda.
+- Cada pulso `ok` no `/historico` leva `fechadoAntes` (sensor na hora do pulso): o site usa para se realinhar e não errar abrir/fechar quando alguém usa o controle remoto.
+- Se o portão estava fechado e continua 5 s depois do pulso → erro no log ("confira fios BOT/GND, relé e central").
+- Limitação: um único sensor só sabe "fechado" ou "não fechado". "Aberto" vs "parado no meio" continua pela estimativa. Fio solto no GPIO 27 lê como "não fechado".
+- Diagnóstico do site e a página 192.168.4.1 mostram o sensor e a contagem de trocas.
 
 ## Ferramentas
 Arduino IDE (placa "ESP32 Dev Module", Serial 115200). O PlatformIO também serve se o Vinícius preferir.

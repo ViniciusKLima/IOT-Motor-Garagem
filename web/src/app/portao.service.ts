@@ -52,7 +52,12 @@ export interface EstadoEsp {
   /** Timestamp do servidor gravado pelo ESP32 a cada ~5 s. */
   visto?: number;
   rssi?: number;
+  /** true = sensor ativo (ímã perto) = portão fechado; false = separado = não fechado. */
   sensorFechado?: boolean;
+  /** Quando o sensor mudou pela última vez (hora real). */
+  sensorTs?: number;
+  /** Quantas vezes o sensor mudou desde que o ESP32 ligou (muitas = sensor mal posicionado). */
+  sensorTrocas?: number;
   ip?: string;
   /** Nome da rede Wi-Fi em que o ESP32 está (repetidor ou roteador). */
   rede?: string;
@@ -93,10 +98,14 @@ export interface ItemHistorico {
   /** 'ok' = o pulso foi dado. Qualquer outro texto = recusado (motivo). */
   resultado?: string;
   comandoId?: string;
+  /** Sensor no instante do pulso (true = estava fechado). Só em pulsos com sensor instalado. */
+  fechadoAntes?: boolean;
 }
 
 /** ESP32 sem dar sinal por mais que isso = offline. */
 const OFFLINE_APOS_MS = 30000;  // o ESP32 avisa a cada 10 s
+/** Depois de um pulso, tempo que o sensor pode demorar para soltar (portão começando a abrir). */
+const SENSOR_SOLTAR_MS = 6000;
 /** Tempo máximo esperando o ESP32 confirmar um comando no /historico. */
 const ESPERA_CONFIRMACAO_MS = 12000;
 /** O portão leva 9 s para abrir ou fechar por completo (medido em 25/11/2026). */
@@ -113,6 +122,7 @@ function lerHistorico(s: DataSnapshot): ItemHistorico[] {
       ts: Number(v.ts) || 0,
       resultado: v.resultado,
       comandoId: v.comandoId,
+      fechadoAntes: typeof v.fechadoAntes === 'boolean' ? v.fechadoAntes : undefined,
     });
   });
   return itens;
@@ -175,9 +185,14 @@ export class PortaoService {
 
   private readonly cursoMs = computed(() => Math.max(1000, this.config().tempoCursoMs || CONFIG_PADRAO.tempoCursoMs));
 
+  /** Sensor instalado: marcado no banco OU o ESP32 já está mandando a leitura dele. */
+  readonly sensorInstalado = computed(
+    () => this.config().sensorInstalado || typeof this.estado()?.sensorFechado === 'boolean',
+  );
+
   /** Só confia no sensor se ele estiver instalado E o ESP32 estiver online (leitura recente). */
   readonly sensorConfiavel = computed(
-    () => this.config().sensorInstalado && this.espOnline() && typeof this.estado()?.sensorFechado === 'boolean',
+    () => this.sensorInstalado() && this.espOnline() && typeof this.estado()?.sensorFechado === 'boolean',
   );
 
   /** Reproduz os pulsos executados (do mais antigo ao mais novo). */
@@ -185,7 +200,7 @@ export class PortaoService {
     // Só pulsos CONFIRMADOS pelo ESP32 (nada de animar antes da hora)
     const pulsos = this.historico()
       .filter((h) => h.resultado === 'ok')
-      .map((h) => ({ id: h.id, ts: h.ts }))
+      .map((h) => ({ id: h.id, ts: h.ts, fechadoAntes: h.fechadoAntes }))
       .sort((a, b) => a.ts - b.ts);
     return reproduzir(pulsos, this.cursoMs());
   });
@@ -193,14 +208,26 @@ export class PortaoService {
   /** O que cada item do histórico fez (abrir / fechar / parar). */
   readonly acoes = computed<Map<string, AcaoPulso>>(() => this.reproducao().acoes);
 
+  /** Hora do último pulso confirmado (0 = nenhum). */
+  private readonly ultimoPulsoOk = computed(() =>
+    this.historico().reduce((m, h) => (h.resultado === 'ok' && h.ts > m ? h.ts : m), 0),
+  );
+
   readonly fase = computed<Fase>(() => {
     const t = this.agoraServidor();
     let f = faseEm(this.reproducao().m, t, this.cursoMs());
-    // Com o sensor reed instalado, ele manda quando o portão está parado.
+    // Com o sensor reed instalado, ele manda no que é FATO:
+    //  - sensor ativo = fechado (mesmo que tenha fechado pelo controle ou antes do tempo estimado);
+    //  - sensor separado e a estimativa achava fechado = foi aberto por fora (controle).
     const sensor = this.estado()?.sensorFechado;
-    if (this.sensorConfiavel() && typeof sensor === 'boolean' && f !== 'abrindo' && f !== 'fechando') {
-      if (sensor) f = 'fechado';
-      else if (f === 'fechado') f = 'aberto';
+    if (this.sensorConfiavel() && typeof sensor === 'boolean') {
+      if (sensor) {
+        // Logo depois de um pulso de abrir o sensor ainda leva um instante para soltar
+        const recente = t - this.ultimoPulsoOk() < SENSOR_SOLTAR_MS;
+        if (!(f === 'abrindo' && recente)) f = 'fechado';
+      } else if (f === 'fechado') {
+        f = 'aberto';
+      }
     }
     return f;
   });

@@ -40,6 +40,7 @@ import { PortaoService } from './portao.service';
           <div><dt>Firmware</dt><dd>{{ e.fw ?? 'antigo (sem log)' }}</dd></div>
           <div><dt>Memória livre</dt><dd>{{ e.heap ? kb(e.heap) : '—' }}</dd></div>
           <div><dt>IP na rede</dt><dd>{{ e.ip ?? '—' }}</dd></div>
+          <div class="largo"><dt>Sensor do portão (GPIO 27)</dt><dd>{{ sensorTexto() }}</dd></div>
         </dl>
       }
 
@@ -121,6 +122,15 @@ export class Diagnostico {
   private readonly semSinalS = computed(() => {
     const visto = this.srv.estado()?.visto;
     return typeof visto === 'number' ? Math.max(0, (this.srv.agoraServidor() - visto) / 1000) : null;
+  });
+
+  protected readonly sensorTexto = computed(() => {
+    const e = this.srv.estado();
+    if (typeof e?.sensorFechado !== 'boolean') return 'sem leitura (firmware antigo ou sensor não instalado)';
+    const base = e.sensorFechado ? 'Ativo: portão FECHADO' : 'Separado: portão NÃO está fechado';
+    const quando = e.sensorTs ? ` desde ${this.fmtDiaHora.format(e.sensorTs)}` : '';
+    const trocas = typeof e.sensorTrocas === 'number' ? ` · ${e.sensorTrocas} troca(s) desde que ligou` : '';
+    return base + quando + trocas;
   });
 
   protected readonly situacao = computed(() => {

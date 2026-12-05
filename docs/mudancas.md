@@ -57,3 +57,7 @@ Diferente do anotado acima (aquilo era o planejado). Conta Google dona do projet
 - **Dados:** `/atalhos/{sha256 da chave}` = nome (Vinícius, Swellen, Amauri, Fia). Só o hash fica no banco; as chaves estão no arquivo local `atalhos-chaves.txt` (fora do git). Para cancelar alguém: apagar a linha dela em `/atalhos`.
 - **Vercel:** função `web/api/acionar.mjs` + variável `FIREBASE_SERVICE_ACCOUNT` (conta de serviço do Firebase, criada pelo Vinícius; o JSON não vai para o git).
 - Para reverter: apagar `/atalhos`, publicar as regras do commit `8263e04`, remover a variável e a função.
+
+## 05/12/2026: sensor reed instalado (GPIO 27)
+- `/config/sensorInstalado`: **antes `false`**, agora **`true`** (alterado pelo Claude no console, tipo booleano). Para reverter: voltar para `false` (o site também considera instalado quando o ESP32 manda `/estado/sensorFechado`).
+- Regras **sem mudança**. Novos campos (sem regra nova): `/estado/sensorFechado`, `sensorTs`, `sensorTrocas` e `fechadoAntes` em cada pulso `ok` do `/historico`.
