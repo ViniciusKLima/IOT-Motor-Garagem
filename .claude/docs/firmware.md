@@ -63,5 +63,10 @@ O que faz: escuta `/comandos` (stream + releitura a cada 30 s), valida (hora NTP
 - Limitação: um único sensor só sabe "fechado" ou "não fechado". "Aberto" vs "parado no meio" continua pela estimativa. Fio solto no GPIO 27 lê como "não fechado".
 - Diagnóstico do site e a página 192.168.4.1 mostram o sensor e a contagem de trocas.
 
+## Atualização pelo Wi-Fi (OTA) caindo no meio (firmware 1.6.1)
+- Sintoma (05/12/2026): o envio parava em 30–66% com `WinError 10054/10053`, com sinal bom (−57 dBm), sem VPN. Causa: o `ArduinoOTA` do núcleo 3.3.13 desiste se ficar **1 s** sem receber dados (`_ota_timeout = 1000`). Na 1.6.1 o tempo é de **20 s** (`ArduinoOTA.setTimeout(20000)`) e a escuta do Firebase é encerrada ao começar o envio.
+- A **primeira** instalação da 1.6.1 precisa ser pelo **USB** (a versão em campo ainda tem o limite de 1 s). Depois dela, o envio pelo Wi-Fi deve passar.
+- Firewall: liberar o Arduino IDE (rede privada) para o ESP32 conseguir conectar de volta no notebook.
+
 ## Ferramentas
 Arduino IDE (placa "ESP32 Dev Module", Serial 115200). O PlatformIO também serve se o Vinícius preferir.

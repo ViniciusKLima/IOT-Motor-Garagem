@@ -51,7 +51,7 @@
 
 #include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.6.0";
+const char* FW_VERSAO = "1.6.1";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -683,8 +683,12 @@ void cuidarOta() {
   if (!otaIniciado) {
     ArduinoOTA.setHostname("portao-esp32");
     ArduinoOTA.setPassword(OTA_PASSWORD);
+    // O padrão do ArduinoOTA é 1 s sem receber dados e ele desiste (o envio caía em 30-60%).
+    // 20 s aguenta qualquer soluço do Wi-Fi ou da gravação na memória.
+    ArduinoOTA.setTimeout(20000);
     ArduinoOTA.onStart([]() {
       digitalWrite(RELE_PIN, RELE_DESLIGA);
+      Firebase.RTDB.endStream(&stream);  // libera rede e memória só para receber o código
       prefs.putString("motivoRest", "atualizacao do codigo pelo Wi-Fi (OTA)");
       Serial.println("[ota] recebendo codigo novo...");
     });
