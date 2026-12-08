@@ -159,6 +159,8 @@ app-controle-local, app-origem, app-cena-portao { display: block; }
 .folha { will-change: transform; }
 .sinal { fill: #6b5a35; }
 .sinal-halo { opacity: 0; }
+.cena .nuvem { animation: deriva 160s ease-in-out infinite alternate; }
+@keyframes deriva { to { transform: translateX(36px); } }
 .cena.movendo .sinal { animation: pisca 0.8s steps(1) infinite; }
 .cena.movendo .sinal-halo { animation: halo 0.8s steps(1) infinite; }
 @keyframes pisca { 0% { fill: #ffc24d; } 50% { fill: #6b5a35; } }
@@ -631,5 +633,5 @@ app-controle-local, app-origem, app-cena-portao { display: block; }
 
 @media (prefers-reduced-motion: reduce) {
   .folha, .acionar { transition: none !important; }
-  .cena.espiar .folha, .placa-luz.pulsando, .esqueleto-lista i, .cena.movendo .sinal, .cena.movendo .sinal-halo { animation: none; }
+  .cena .nuvem, .cena.espiar .folha, .placa-luz.pulsando, .esqueleto-lista i, .cena.movendo .sinal, .cena.movendo .sinal-halo { animation: none; }
 }

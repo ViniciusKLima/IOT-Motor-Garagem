@@ -1,4 +1,4 @@
-// Rodar (dentro de web/): node --experimental-strip-types --test testes/
+// Rodar (dentro de web/): node --experimental-strip-types --test testes/ceu.test.mjs testes/estado-portao.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { faseComSensor, reproduzir } from '../src/app/estado-portao.ts';

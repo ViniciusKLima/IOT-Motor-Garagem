@@ -98,7 +98,7 @@ Bolinha de 38 px antes de cada linha: **globo** azul (site), **ondas de voz** em
 O protótipo antigo deixou de ser a referência. O código em `web/src/app` e `web/src/styles.css` é a fonte.
 - **Marca/cabeçalho:** "Garagem", chip de situação, avatar com menu (Sair). Navegação com três abas: Portão, Histórico, Sistema (embaixo no celular em pé; no topo em telas largas).
 - **Tipos:** Bricolage Grotesque nos títulos e no estado; Inter no resto.
-- **Portão:** cena da casa em SVG (`cena-portao.ts`; céu em degradê por hora: manhã 5h–12h azul vivo, tarde 12h–18h dourado/rosa, noite 18h–5h com lua, estrelas e arandelas acesas, carro atrás das grades, sinaleira piscando no movimento), botão largo, última atividade.
+- **Portão:** cena da casa em SVG (`cena-portao.ts`; céu que muda aos poucos com a hora (`ceu.ts`: pontos-chave do amanhecer, sol forte, ameno, pôr do sol e noite, misturados minuto a minuto; sol e lua andam num arco; 12 nuvens derivando devagar; estrelas e arandelas conforme a luz), carro atrás das grades, sinaleira piscando no movimento), botão largo, última atividade.
 - **Histórico:** atividade recente (mínimo 15 registros) + calendário de calor do mês, resumo e uso por pessoa. Tocar num dia troca a lista e mostra a linha do tempo de 24 h.
 - **Telas baixas deitadas (multimídia do carro):** só cena e botão, sem rolagem.
 - **Abertura:** animação já no `index.html`; último estado guardado no aparelho (`localStorage`); "Conectando" por até 7 s antes de dizer offline.

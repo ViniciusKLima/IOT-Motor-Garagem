@@ -1,5 +1,6 @@
 import { Component, inject } from '@angular/core';
-import { CenaPortao, ceuDaHora } from './cena-portao';
+import { CenaPortao } from './cena-portao';
+import { horaDe } from './ceu';
 import { PortaoService } from './portao.service';
 
 /** Tela 1: Entrar com a conta Google. Só entra quem está em /permitidos. */
@@ -8,7 +9,7 @@ import { PortaoService } from './portao.service';
   imports: [CenaPortao],
   template: `
     <main class="entrar">
-      <div class="palco entrar-palco"><app-cena-portao [ceu]="ceu" [espiar]="true" /></div>
+      <div class="palco entrar-palco"><app-cena-portao [hora]="hora" [espiar]="true" /></div>
 
       <div class="entrar-texto">
         <h2 class="entrar-titulo">Abra o portão pelo celular</h2>
@@ -43,5 +44,5 @@ import { PortaoService } from './portao.service';
 })
 export class Entrar {
   protected readonly srv = inject(PortaoService);
-  protected readonly ceu = ceuDaHora(new Date().getHours());
+  protected readonly hora = horaDe(Date.now());
 }

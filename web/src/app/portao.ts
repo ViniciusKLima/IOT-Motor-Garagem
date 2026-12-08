@@ -1,5 +1,6 @@
 import { Component, computed, inject, output, signal, viewChild } from '@angular/core';
-import { CenaPortao, ceuDaHora } from './cena-portao';
+import { CenaPortao } from './cena-portao';
+import { horaDe } from './ceu';
 import { ControleLocal } from './controle-local';
 import { PinMadrugada } from './pin-madrugada';
 import { PortaoService } from './portao.service';
@@ -22,7 +23,7 @@ type Icone = 'subir' | 'descer' | 'parar';
   template: `
     <main class="portao">
       <section class="palco" [style.--cor]="vista().cor" aria-live="polite">
-        <app-cena-portao [abertura]="srv.abertura()" [movendo]="movendo()" [ceu]="ceu()" />
+        <app-cena-portao [abertura]="srv.abertura()" [movendo]="movendo()" [hora]="hora()" />
         <div class="placa">
           <span class="placa-luz" [class.pulsando]="movendo() || conectando()" aria-hidden="true"></span>
           <div>
@@ -141,7 +142,7 @@ export class Portao {
   /** Ainda buscando o estado (abrindo o app ou voltando para ele). */
   protected readonly conectando = computed(() => this.srv.conectando());
 
-  protected readonly ceu = computed(() => ceuDaHora(new Date(this.srv.agoraServidor()).getHours()));
+  protected readonly hora = computed(() => horaDe(this.srv.agoraServidor()));
 
   protected readonly vista = computed(() => {
     const apoioEstimado = this.conectando()
