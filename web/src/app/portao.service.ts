@@ -15,6 +15,8 @@ import {
   Database,
   Unsubscribe,
   getDatabase,
+  goOffline,
+  goOnline,
   limitToLast,
   onValue,
   orderByChild,
@@ -37,6 +39,7 @@ import { AcaoPulso, Fase, aberturaEm, faseEm, reproduzir } from './estado-portao
 //   /comandos/{id}      { uid, nome, acao: 'acionar', ts }   <- este app
 //   /estado             { visto, rssi, sensorFechado? }      <- ESP32
 //   /historico/{id}     { nome, acao, ts, resultado, comandoId? } <- ESP32
+//     comandoId 'site-…' / 'atalho-…' / 'local' = origem; resultado 'manual' = aberto por fora
 // ============================================================
 
 export interface Acesso {
@@ -95,7 +98,7 @@ export interface ItemHistorico {
   nome: string;
   acao: string;
   ts: number;
-  /** 'ok' = o pulso foi dado. Qualquer outro texto = recusado (motivo). */
+  /** 'ok' = o pulso foi dado. 'manual' = o sensor viu abrir sem comando. Outro texto = recusado (motivo). */
   resultado?: string;
   comandoId?: string;
   /** Sensor no instante do pulso (true = estava fechado). Só em pulsos com sensor instalado. */
@@ -108,6 +111,10 @@ const OFFLINE_APOS_MS = 30000;  // o ESP32 avisa a cada 10 s
 const SENSOR_SOLTAR_MS = 6000;
 /** Tempo máximo esperando o ESP32 confirmar um comando no /historico. */
 const ESPERA_CONFIRMACAO_MS = 12000;
+/** Sem resposta do banco nesse tempo, manda o mesmo comando também por HTTPS. */
+const REENVIO_HTTPS_MS = 1500;
+/** App escondido por mais que isso = reconecta ao voltar (o iPhone deixa a conexão morta). */
+const RECONECTAR_APOS_MS = 20000;
 /** O portão leva 9 s para abrir ou fechar por completo (medido em 25/11/2026). */
 const CONFIG_PADRAO: ConfigApp = { sensorInstalado: false, tempoCursoMs: 9000 };
 
@@ -256,6 +263,18 @@ export class PortaoService {
       this.conectado.set(ok);
     });
     onValue(ref(db, '.info/serverTimeOffset'), (s) => this.offset.set(Number(s.val()) || 0));
+
+    // Voltando ao app depois de um tempo: abre uma conexão nova antes do próximo toque
+    let escondidoEm = 0;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        escondidoEm = Date.now();
+      } else if (escondidoEm && Date.now() - escondidoEm > RECONECTAR_APOS_MS) {
+        escondidoEm = 0;
+        goOffline(db);
+        goOnline(db);
+      }
+    });
 
     // Volta do login por redirecionamento (celular / app instalado)
     getRedirectResult(this.auth).catch((e) => this.erroLogin.set(this.mensagemErro(e)));
@@ -468,13 +487,14 @@ export class PortaoService {
     const u = this.usuario();
     const a = this.acesso();
     if (!this.db || !u || !a || this.pendente()) return 'erro';
-    const novo = push(ref(this.db, 'comandos'));
+    // O prefixo do id marca a origem (aparece no Histórico como "pelo site")
+    const novo = ref(this.db, `comandos/site-${push(ref(this.db, 'comandos')).key}`);
     this.erroComando.set(null);
     this.pendente.set({ id: novo.key!, desde: Date.now(), tsServidor: Date.now() + this.offset() });
     const comando: Record<string, string | number> = { uid: u.uid, nome: a.nome, acao: 'acionar', ts: Date.now() + this.offset() };
     if (pin) comando['pin'] = pin;
     try {
-      await set(novo, comando);
+      await this.enviarComando(novo.key!, comando, set(novo, comando));
       return 'ok';
     } catch {
       this.pendente.set(null);
@@ -482,5 +502,31 @@ export class PortaoService {
       this.erroComando.set('O servidor recusou o comando. Confira a internet e tente de novo.');
       return 'erro';
     }
+  }
+
+  /**
+   * Garante a entrega: se a conexão em tempo real não confirmar logo, grava o MESMO comando
+   * (mesmo id) por HTTPS. Não aciona duas vezes: o banco não deixa sobrescrever e o ESP32
+   * ignora id repetido. Só falha se os dois caminhos falharem.
+   */
+  private enviarComando(id: string, comando: object, tempoReal: Promise<void>): Promise<void> {
+    let respondido = false;
+    const marcar = () => (respondido = true);
+    tempoReal.then(marcar, marcar);
+    const porHttps = new Promise<void>((ok, falha) => {
+      setTimeout(async () => {
+        if (respondido) return falha(new Error('já respondido'));
+        try {
+          const token = await this.usuario()!.getIdToken();
+          const url = `${environment.firebase.databaseURL}/comandos/${id}.json?auth=${token}`;
+          const r = await fetch(url, { method: 'PUT', body: JSON.stringify(comando) });
+          if (r.ok) ok();
+          else falha(new Error(`HTTP ${r.status}`));
+        } catch (e) {
+          falha(e);
+        }
+      }, REENVIO_HTTPS_MS);
+    });
+    return Promise.any([tempoReal, porHttps]);
   }
 }

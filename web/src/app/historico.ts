@@ -7,6 +7,26 @@ interface Linha {
   texto: string;
   hora: string;
   falhou: boolean;
+  origem: Origem;
+}
+
+/** De onde veio o registro (define o ícone). */
+type Origem = 'site' | 'atalho' | 'manual' | 'wifi' | 'antigo';
+
+const NOME_ORIGEM: Record<Origem, string> = {
+  site: 'Pelo site',
+  atalho: 'Pelo atalho (Siri ou widget)',
+  manual: 'Manual',
+  wifi: 'Pelo Wi-Fi do ESP32',
+  antigo: 'Origem não registrada',
+};
+
+function origemDe(h: ItemHistorico): Origem {
+  if (h.resultado === 'manual') return 'manual';
+  if (h.comandoId?.startsWith('atalho-')) return 'atalho';
+  if (h.comandoId?.startsWith('site-')) return 'site';
+  if (h.comandoId === 'local') return 'wifi';
+  return 'antigo';
 }
 
 /** Tela 3: Histórico (quem acionou e quando), com filtro por pessoa e por dia. */
@@ -58,6 +78,32 @@ interface Linha {
             <ul class="lista">
               @for (l of g.linhas; track l.id) {
                 <li class="item" [class.falhou]="l.falhou">
+                  <span class="origem origem-{{ l.origem }}" role="img" [attr.aria-label]="nomeOrigem[l.origem]"
+                        [title]="nomeOrigem[l.origem]">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      @switch (l.origem) {
+                        @case ('site') {
+                          <svg:circle cx="12" cy="12" r="9" />
+                          <svg:path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z" />
+                        }
+                        @case ('atalho') {
+                          <svg:path d="M4 11v2M8 8v8M12 4v16M16 7v10M20 10v4" stroke-width="2.4" />
+                        }
+                        @case ('manual') {
+                          <svg:rect x="7" y="2" width="10" height="20" rx="3" />
+                          <svg:circle cx="12" cy="8" r="2" />
+                          <svg:path d="M10 14h.01M14 14h.01M10 17.5h.01M14 17.5h.01" />
+                        }
+                        @case ('wifi') {
+                          <svg:path d="M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M2 9a15 15 0 0 1 20 0M12 20h.01" />
+                        }
+                        @default {
+                          <svg:circle cx="12" cy="12" r="3" />
+                        }
+                      }
+                    </svg>
+                  </span>
                   <div class="item-textos">
                     <span class="item-nome">{{ l.nome }}</span>
                     <span class="item-acao">{{ l.texto }}</span>
@@ -75,6 +121,7 @@ interface Linha {
 })
 export class Historico {
   protected readonly srv = inject(PortaoService);
+  protected readonly nomeOrigem = NOME_ORIGEM;
 
   protected readonly pessoa = signal('');
   protected readonly dia = signal('');
@@ -111,7 +158,7 @@ export class Historico {
   protected readonly resumo = computed(() => {
     const n = this.filtrados().length;
     if (n === 0) return '';
-    const base = n === 1 ? '1 acionamento' : `${n} acionamentos`;
+    const base = n === 1 ? '1 registro' : `${n} registros`;
     return this.dia() ? base : `${base} recentes`;
   });
 
@@ -130,7 +177,8 @@ export class Historico {
         nome: h.nome,
         texto: this.texto(h, acoes.get(h.id)),
         hora: this.fmtHora.format(h.ts),
-        falhou: h.resultado !== 'ok',
+        falhou: h.resultado !== 'ok' && h.resultado !== 'manual',
+        origem: origemDe(h),
       });
     }
     return grupos;
@@ -157,10 +205,19 @@ export class Historico {
   }
 
   private texto(h: ItemHistorico, acao?: string): string {
-    if (h.resultado !== 'ok') return `Não executado${h.resultado ? `: ${h.resultado}` : ''}`;
-    if (acao === 'abrir') return 'Abriu o portão';
-    if (acao === 'fechar') return 'Fechou o portão';
-    if (acao === 'parar') return 'Parou o portão';
-    return 'Acionou o portão';
+    if (h.resultado === 'manual') return 'Portão aberto manualmente (controle ou botão)';
+    const origem = this.origem(h);
+    if (h.resultado !== 'ok') return `Não executado${h.resultado ? `: ${h.resultado}` : ''}${origem}`;
+    if (acao === 'abrir') return `Abriu o portão${origem}`;
+    if (acao === 'fechar') return `Fechou o portão${origem}`;
+    if (acao === 'parar') return `Parou o portão${origem}`;
+    return `Acionou o portão${origem}`;
+  }
+
+  /** De onde veio o comando. Registros antigos (sem prefixo no id) ficam sem essa informação. */
+  private origem(h: ItemHistorico): string {
+    if (h.comandoId?.startsWith('atalho-')) return ' · pelo atalho';
+    if (h.comandoId?.startsWith('site-')) return ' · pelo site';
+    return '';
   }
 }

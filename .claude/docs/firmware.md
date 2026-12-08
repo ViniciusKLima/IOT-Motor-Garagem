@@ -68,5 +68,16 @@ O que faz: escuta `/comandos` (stream + releitura a cada 30 s), valida (hora NTP
 - A **primeira** instalação da 1.6.1 precisa ser pelo **USB** (a versão em campo ainda tem o limite de 1 s). Depois dela, o envio pelo Wi-Fi deve passar.
 - Firewall: liberar o Arduino IDE (rede privada) para o ESP32 conseguir conectar de volta no notebook.
 
+## Abertura manual no Histórico (firmware 1.7.0)
+- O sensor soltar (fechado → aberto) **sem pulso do ESP32 nos 15 s anteriores** grava em `/historico`: `{ nome: "Manual", acao: "manual", resultado: "manual", comandoId: "manual" }`.
+- Contra tremida: precisa ter ficado fechado 3 s antes e continuar aberto 3 s depois. A leitura inicial (ao ligar) não conta.
+- Sem internet, fica na memória (até 20, junto com os acionamentos pela rede própria) e é enviado depois. Perde-se se faltar energia antes do envio.
+- Só registra **abertura**; fechamento manual não é registrado.
+
+## Demora e "comando antigo" (08/12/2026, firmware 1.7.0)
+- Visto no log da 1.6.1: ~600 erros `response payload read timed out` por dia (cada um trava ~5 s). Como o loop fazia várias gravações seguidas, o toque esperava 7 a 50 s e era recusado. O aviso "continuou fechado após 5 s" aparecia por o sensor ser lido tarde.
+- 1.7.0: no máximo **uma conversa com o banco por volta** (escuta primeiro); apagar comando e log ficam para depois; sensor lido numa **tarefa separada**; histórico do comando em `/historico/{comandoId}` com até 3 novas tentativas.
+- A causa dos timeouts em si **não foi determinada** (repetidor e sinal que cai a −84 dBm são suspeitos). Ainda não testado na placa.
+
 ## Ferramentas
 Arduino IDE (placa "ESP32 Dev Module", Serial 115200). O PlatformIO também serve se o Vinícius preferir.

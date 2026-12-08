@@ -140,7 +140,8 @@ export default async function handler(req, res) {
     return responder(503, 'O portão está offline agora. Use o controle remoto.');
   }
 
-  const novo = db.ref('comandos').push();
+  // O prefixo do id marca a origem: o ESP32 copia o id para /historico.comandoId e o site mostra "pelo atalho"
+  const novo = db.ref(`comandos/atalho-${db.ref('comandos').push().key}`);
   await novo.set({ uid: `atalho-${hash.slice(0, 8)}`, nome, acao: 'acionar', ts: agora });
 
   const resultado = await esperarConfirmacao(db, novo.key);

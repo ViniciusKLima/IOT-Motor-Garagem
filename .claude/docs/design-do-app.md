@@ -90,3 +90,6 @@ Fechado → toque → Abrindo → (9 s) → Aberto → toque → Fechando → (9
   - Histórico: cada dia é um cartão numa **grade** (colunas de ≥ 340 px).
   - Diagnóstico: situação/ficha/ajuda à esquerda, **log** à direita (fixo ao rolar, com rolagem própria).
 - Tudo em `web/src/styles.css` (fim do arquivo).
+
+## Ícones de origem no Histórico (08/12/2026)
+Bolinha de 38 px antes de cada linha: **globo** azul (site), **ondas de voz** em degradê rosa/roxo/ciano (atalho; desenho próprio, não é o logo da Siri), **controle** âmbar (manual), **Wi-Fi** verde (rede do ESP32), ponto cinza (registro antigo, sem origem).

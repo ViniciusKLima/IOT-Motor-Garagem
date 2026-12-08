@@ -51,7 +51,7 @@
 
 #include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.6.1";
+const char* FW_VERSAO = "1.7.0";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -180,14 +180,26 @@ int idsPos = 0;
 // sensor (com debounce)
 bool sensorFechado = false;
 bool sensorLido = false;
-bool sensorBruto = false;
-unsigned long sensorMudouEm = 0;
+// O sensor é lido numa tarefa própria: o loop pode ficar segundos preso numa conversa com o
+// Firebase, e sem isso a mudança do portão era vista (e datada) tarde.
+struct MudancaSensor {
+  bool fechado;
+  unsigned long ms;
+};
+QueueHandle_t filaSensor = nullptr;
 bool sensorMudou = false;
 bool conferirSensorAposPulso = false;
 long long sensorTsEpoch = 0;          // quando mudou (hora real, se houver NTP)
 unsigned long sensorTrocas = 0;       // quantas vezes mudou desde que ligou (muitas = sensor mal posicionado)
 bool pulsoFechadoAntes = false;       // sensor no instante do último pulso (vai no histórico)
 bool pulsoTemSensor = false;
+
+// abertura manual = o sensor soltou sem o ESP32 ter dado pulso (controle remoto, botão, na mão)
+const unsigned long MANUAL_APOS_PULSO_MS = 15000;  // soltou até 15 s depois de um pulso = foi o comando
+const unsigned long MANUAL_CONFIRMA_MS = 3000;     // precisa ficar aberto (e antes, fechado) 3 s: ignora tremida
+bool manualSuspeita = false;
+unsigned long manualDesde = 0;
+unsigned long fechadoDesde = 0;
 
 // ======================================================
 // HORA (NTP)
@@ -341,7 +353,10 @@ void releDesligadoSeguro() {
   digitalWrite(RELE_PIN, RELE_DESLIGA);
 }
 
+void cuidarSensor();
+
 void darPulso() {
+  cuidarSensor();  // usa a leitura mais nova do sensor
   Serial.println(">>> PULSO no rele (BOT)");
   bool fechadoNoPulso = sensorFechado;
   bool temSensorNoPulso = (SENSOR_PIN >= 0 && sensorLido);
@@ -552,10 +567,11 @@ void cuidarWifi() {
 WebServer servidor(80);
 bool servidorIniciado = false;
 
-// Acionamentos feitos sem internet: vão para /historico quando o Firebase voltar
-const int LOCAIS_MAX = 10;
+// Acionamentos pela rede própria e aberturas manuais: vão para /historico quando o Firebase estiver ok
+const int LOCAIS_MAX = 20;
 unsigned long locaisMs[LOCAIS_MAX];
 long long locaisEpoch[LOCAIS_MAX];
+bool locaisManual[LOCAIS_MAX];  // true = abertura manual vista pelo sensor
 int locaisQtd = 0;
 
 String escapar(const char* t) {
@@ -642,11 +658,7 @@ void acionarLocal() {
   }
   darPulso();
   logar(INFO, "PULSO pelo Wi-Fi proprio do ESP32 (%s)", WiFi.status() == WL_CONNECTED ? "com internet" : "sem internet");
-  if (locaisQtd < LOCAIS_MAX) {
-    locaisMs[locaisQtd] = millis();
-    locaisEpoch[locaisQtd] = horaValida() ? agoraMs() : 0;
-    locaisQtd++;
-  }
+  guardarPendente(false, millis());
   servidor.sendHeader("Location", "/?ok=1");
   servidor.send(303);
 }
@@ -701,26 +713,81 @@ void cuidarOta() {
 }
 
 // ======================================================
-// SENSOR REED (futuro)
+// SENSOR REED
 // ======================================================
 
-void cuidarSensor() {
-  if (SENSOR_PIN < 0) return;
-  bool fechadoAgora = digitalRead(SENSOR_PIN) == LOW;  // ímã perto = contato fechado = LOW
-  if (fechadoAgora != sensorBruto) {
-    sensorBruto = fechadoAgora;
-    sensorMudouEm = millis();
+// Coisas que aconteceram e ainda vão para o /historico (ficam na memória se estiver sem internet)
+void guardarPendente(bool manual, unsigned long quandoMs) {
+  if (locaisQtd >= LOCAIS_MAX) return;
+  locaisMs[locaisQtd] = quandoMs;
+  locaisEpoch[locaisQtd] = horaValida() ? agoraMs() - (long long)(millis() - quandoMs) : 0;
+  locaisManual[locaisQtd] = manual;
+  locaisQtd++;
+}
+
+// Roda em paralelo ao loop: só lê o pino, filtra a tremida e põe as mudanças na fila
+void tarefaSensor(void*) {
+  bool bruto = digitalRead(SENSOR_PIN) == LOW;  // ímã perto = contato fechado = LOW
+  bool estavel = bruto;
+  bool primeira = true;
+  unsigned long mudouEm = millis();
+  for (;;) {
+    bool agora = digitalRead(SENSOR_PIN) == LOW;
+    if (agora != bruto) {
+      bruto = agora;
+      mudouEm = millis();
+    }
+    if (millis() - mudouEm > SENSOR_DEBOUNCE_MS && (primeira || bruto != estavel)) {
+      estavel = bruto;
+      primeira = false;
+      MudancaSensor m = {estavel, millis()};
+      xQueueSend(filaSensor, &m, 0);
+    }
+    vTaskDelay(pdMS_TO_TICKS(20));
   }
-  if (millis() - sensorMudouEm > SENSOR_DEBOUNCE_MS && (!sensorLido || sensorBruto != sensorFechado)) {
+}
+
+void iniciarSensor() {
+  if (SENSOR_PIN < 0) return;
+  pinMode(SENSOR_PIN, INPUT_PULLUP);
+  filaSensor = xQueueCreate(32, sizeof(MudancaSensor));
+  xTaskCreate(tarefaSensor, "sensor", 2048, nullptr, 1, nullptr);
+}
+
+void registrarAberturaManual() {
+  manualSuspeita = false;
+  logar(INFO, "Portao aberto manualmente (sem comando do app: controle remoto, botao ou na mao)");
+  guardarPendente(true, manualDesde);
+}
+
+void cuidarSensor() {
+  if (SENSOR_PIN < 0 || !filaSensor) return;
+  MudancaSensor m;
+  while (xQueueReceive(filaSensor, &m, 0) == pdTRUE) {
     bool primeira = !sensorLido;
-    sensorFechado = sensorBruto;
+    sensorFechado = m.fechado;
     sensorLido = true;
     sensorMudou = true;
-    sensorTsEpoch = horaValida() ? agoraMs() : 0;
+    sensorTsEpoch = horaValida() ? agoraMs() - (long long)(millis() - m.ms) : 0;
     if (!primeira) sensorTrocas++;
+    if (m.fechado) {
+      // fechou de novo antes de 3 s = tremida; depois disso a abertura foi de verdade
+      if (manualSuspeita && m.ms - manualDesde >= MANUAL_CONFIRMA_MS) registrarAberturaManual();
+      manualSuspeita = false;
+      fechadoDesde = m.ms;
+    } else {
+      conferirSensorAposPulso = false;  // saiu do lugar: o pulso funcionou
+      long desdePulso = (long)(m.ms - ultimoPulso);
+      bool foiComando = jaPulsou && desdePulso >= 0 && desdePulso <= (long)MANUAL_APOS_PULSO_MS;
+      if (!primeira && !foiComando && m.ms - fechadoDesde >= MANUAL_CONFIRMA_MS) {
+        manualSuspeita = true;
+        manualDesde = m.ms;
+      }
+    }
     logar(INFO, "Sensor: portao %s%s", sensorFechado ? "FECHADO (sensor ativo)" : "ABERTO / fora do fechado (sensor separado)",
           primeira ? " [leitura inicial]" : "");
   }
+  if (manualSuspeita && millis() - manualDesde >= MANUAL_CONFIRMA_MS) registrarAberturaManual();
   if (conferirSensorAposPulso && millis() - ultimoPulso > SENSOR_CONFIRMA_MS) {
     conferirSensorAposPulso = false;
     if (sensorFechado) {
@@ -776,21 +843,32 @@ bool gravarHistorico(const String& nome, const char* resultado, const String& co
   j.set("comandoId", comandoId);
   // Com sensor: como estava o portão no instante do pulso (o site usa para não errar abrir/fechar)
   if (strcmp(resultado, "ok") == 0 && pulsoTemSensor) j.set("fechadoAntes", pulsoFechadoAntes);
-  if (Firebase.RTDB.pushJSON(&fbdo, "/historico", &j)) return true;
+  String caminho = "/historico/" + comandoId;  // chave = id do comando: tentar de novo não duplica
+  if (Firebase.RTDB.setJSON(&fbdo, caminho.c_str(), &j)) return true;
   erroFirebase("gravar historico", fbdo.errorReason());
   return false;
 }
 
+// Histórico que falhou e apagamentos ficam para as próximas voltas do loop,
+// para o ESP32 voltar logo a escutar o botão.
+String histNome, histId;
+const char* histResultado = nullptr;
+int histTentativas = 0;
+const int APAGAR_MAX = 8;
+String apagarFila[APAGAR_MAX];
+int apagarQtd = 0;
+
 // Acionamentos feitos pela rede própria (sem internet) vão para o Histórico quando der.
 void enviarAcionamentosLocais() {
-  while (locaisQtd > 0) {
+  if (locaisQtd > 0) {  // 1 por volta
     long long ts = locaisEpoch[0] ? locaisEpoch[0] : agoraMs() - (long long)(millis() - locaisMs[0]);
     JsonDocument d;
-    d["nome"] = "Wi-Fi do ESP32";
-    d["acao"] = "acionar";
+    bool manual = locaisManual[0];
+    d["nome"] = manual ? "Manual" : "Wi-Fi do ESP32";
+    d["acao"] = manual ? "manual" : "acionar";
     d["ts"] = ts;
-    d["resultado"] = "ok";
-    d["comandoId"] = "local";
+    d["resultado"] = manual ? "manual" : "ok";
+    d["comandoId"] = manual ? "manual" : "local";
     String s;
     serializeJson(d, s);
     FirebaseJson j;
@@ -802,6 +880,7 @@ void enviarAcionamentosLocais() {
     for (int i = 1; i < locaisQtd; i++) {
       locaisMs[i - 1] = locaisMs[i];
       locaisEpoch[i - 1] = locaisEpoch[i];
+      locaisManual[i - 1] = locaisManual[i];
     }
     locaisQtd--;
   }
@@ -812,9 +891,15 @@ void apagarComando(const String& id) {
   if (!Firebase.RTDB.deleteNode(&fbdo, caminho.c_str())) erroFirebase("apagar comando", fbdo.errorReason());
 }
 
+void apagarDepois(const String& id) {
+  for (int i = 0; i < apagarQtd; i++)
+    if (apagarFila[i] == id) return;
+  if (apagarQtd < APAGAR_MAX) apagarFila[apagarQtd++] = id;
+}
+
 void processarComando(const String& id, const String& nome, const String& acao, long long ts) {
   if (jaFeito(id)) {  // já executado: só tenta apagar de novo
-    apagarComando(id);
+    apagarDepois(id);
     return;
   }
   marcarFeito(id);
@@ -834,8 +919,13 @@ void processarComando(const String& id, const String& nome, const String& acao, 
   } else {
     logar(AVISO, "Comando de %s recusado: %s (idade %lld ms)", nome.c_str(), resultado, idade);
   }
-  gravarHistorico(nome, resultado, id);
-  apagarComando(id);
+  if (!gravarHistorico(nome, resultado, id)) {
+    histNome = nome;
+    histId = id;
+    histResultado = resultado;
+    histTentativas = 3;
+  }
+  apagarDepois(id);
 }
 
 // Processa um objeto { id: {uid, nome, acao, ts}, ... } (do mais antigo para o mais novo)
@@ -993,20 +1083,28 @@ void cuidarFirebase() {
   // Escuta com problema no último minuto: relê /comandos a cada 3 s em vez de 30 s
   bool escutaInstavel = ultimaFalhaStream != 0 && millis() - ultimaFalhaStream < 60000;
   unsigned long intervalo = escutaInstavel ? CHECAGEM_RAPIDA_MS : CHECAGEM_INTERVALO_MS;
+  // No máximo UMA conversa com o banco por volta: cada uma pode travar uns 5 s, e
+  // enfileiradas o toque no botão esperava mais de 10 s e era recusado como "antigo".
   if (precisaChecar || millis() - ultimaChecagem >= intervalo) {
     precisaChecar = false;
-    ultimaChecagem = millis();
     if (checarComandos()) ultimoSucessoFirebase = millis();
-  }
-
-  if (sensorMudou || millis() - ultimoEstado >= ESTADO_INTERVALO_MS) {
+    ultimaChecagem = millis();  // conta do FIM: uma leitura lenta não toma todas as voltas
+  } else if (histTentativas > 0) {
+    histTentativas--;
+    if (gravarHistorico(histNome, histResultado, histId)) histTentativas = 0;
+  } else if (sensorMudou || millis() - ultimoEstado >= ESTADO_INTERVALO_MS) {
     sensorMudou = false;
     ultimoEstado = millis();
     if (publicarEstado()) ultimoSucessoFirebase = millis();
+  } else if (apagarQtd > 0) {
+    apagarComando(apagarFila[0]);  // se falhar, a releitura acha o comando e agenda de novo
+    for (int i = 1; i < apagarQtd; i++) apagarFila[i - 1] = apagarFila[i];
+    apagarQtd--;
+  } else if (locaisQtd > 0) {
+    enviarAcionamentosLocais();
+  } else if (!jaPulsou || millis() - ultimoPulso > 15000) {
+    enviarLogs();  // o log espera: logo depois de um toque costuma vir outro (parar / fechar)
   }
-
-  enviarAcionamentosLocais();
-  enviarLogs();
 }
 
 // ======================================================
@@ -1052,7 +1150,7 @@ void setup() {
   releDesligadoSeguro();  // PRIMEIRA coisa: relé desligado
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);  // LED apagado
-  if (SENSOR_PIN >= 0) pinMode(SENSOR_PIN, INPUT_PULLUP);
+  iniciarSensor();
 
   Serial.begin(115200);
   delay(200);
