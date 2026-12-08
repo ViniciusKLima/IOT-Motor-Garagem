@@ -51,7 +51,7 @@
 
 #include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.7.1";
+const char* FW_VERSAO = "1.8.0";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -90,7 +90,7 @@ const int LED_PIN = LED_BUILTIN;
 
 // Tempos
 const unsigned long ESTADO_INTERVALO_MS = 10000;   // "estou vivo" no banco (o site considera offline após 30 s)
-const unsigned long CHECAGEM_INTERVALO_MS = 4000;  // relê /comandos mesmo sem aviso da escuta (menor que IDADE_MAX_MS)
+const unsigned long CHECAGEM_INTERVALO_MS = 6000;  // relê /comandos mesmo sem aviso da escuta (reserva)
 const unsigned long WIFI_RETRY_MS = 20000;         // força nova tentativa de Wi-Fi
 const unsigned long SEM_FIREBASE_REINICIA_MS = 10UL * 60UL * 1000UL; // 10 min sem sucesso = reinicia
 const unsigned long LOG_REPETIDO_MS = 5UL * 60UL * 1000UL;  // não repetir o mesmo aviso antes disso
@@ -118,7 +118,7 @@ Preferences prefs;    // memória que sobrevive ao reinício (contador do log, m
 bool firebaseIniciado = false;
 bool firebaseConectouUmaVez = false;
 bool streamIniciado = false;
-bool precisaChecar = true;
+volatile bool precisaChecar = true;  // a tarefa da escuta também marca
 bool ntpIniciado = false;
 bool horaLogada = false;
 bool lacunaVerificada = false;  // já conferiu quanto tempo ficou sem sinal antes de ligar
@@ -130,7 +130,27 @@ int pulsos = 0;
 unsigned long ultimoEstado = 0;
 unsigned long ultimaChecagem = 0;
 unsigned long ultimaTentativaWifi = 0;
-unsigned long ultimoSucessoFirebase = 0;
+volatile unsigned long ultimoSucessoFirebase = 0;
+volatile bool otaEmCurso = false;
+
+// A escuta de comandos roda numa tarefa própria; esta trava protege o que as duas tarefas
+// mexem (pulso, sensor, log, filas). É recursiva: quem já tem a trava pode pegar de novo.
+// Histórico dos comandos: a decisão (e o pulso) acontece na tarefa da escuta; a gravação
+// no banco fica para o loop. Cada item guarda tudo do instante do pulso.
+struct HistPend {
+  String id;
+  String nome;
+  String resultado;
+  long long ts;       // hora real do pulso / da recusa (0 = sem hora: usa a do servidor)
+  bool temSensor;
+  bool fechadoAntes;
+  uint8_t falhas;
+};
+SemaphoreHandle_t trava = nullptr;
+struct Travado {
+  Travado() { if (trava) xSemaphoreTakeRecursive(trava, portMAX_DELAY); }
+  ~Travado() { if (trava) xSemaphoreGiveRecursive(trava); }
+};
 
 // Wi-Fi (as flags vêm do evento, que roda em outra tarefa; o log é feito no loop)
 volatile bool evWifiConectou = false;
@@ -272,6 +292,7 @@ String carimbo() {
 }
 
 void logar(int nivel, const char* fmt, ...) {
+  Travado t;
   char msg[120];
   va_list args;
   va_start(args, fmt);
@@ -296,37 +317,40 @@ void logar(int nivel, const char* fmt, ...) {
 }
 
 void enviarLogs() {
-  if (eventosPerdidos > 0) {
-    int p = eventosPerdidos;
-    eventosPerdidos = 0;
-    logar(AVISO, "%d eventos antigos do log foram descartados (muito tempo sem internet)", p);
-  }
-  int enviados = 0;
-  while (evQtd > 0 && enviados < 1) {  // 1 por volta: o comando do portão sempre passa na frente
-    Evento& e = eventos[evIni];
-    long long ts = e.epochMs ? e.epochMs : agoraMs() - (long long)(millis() - e.ms);
-
-    JsonDocument d;
-    d["n"] = logSeq;
-    d["ts"] = ts;
-    d["nivel"] = nomeNivel(e.nivel);
-    d["msg"] = e.msg;
-    d["up"] = e.ms / 1000;
-    String s;
-    serializeJson(d, s);
-    FirebaseJson j;
-    j.setJsonData(s);
-
-    String caminho = "/logs/" + String(logSeq % LOGS_SLOTS);
-    if (!Firebase.RTDB.setJSON(&fbdo, caminho.c_str(), &j)) {
-      Serial.printf("[log] nao enviou: %s\n", fbdo.errorReason().c_str());
-      return;  // tenta de novo na próxima volta
+  Evento e;
+  {
+    Travado t;
+    if (eventosPerdidos > 0) {
+      int p = eventosPerdidos;
+      eventosPerdidos = 0;
+      logar(AVISO, "%d eventos antigos do log foram descartados (muito tempo sem internet)", p);
     }
-    logSeq++;
-    prefs.putUInt("logSeq", logSeq);
+    if (evQtd == 0) return;
+    e = eventos[evIni];
+  }
+  long long ts = e.epochMs ? e.epochMs : agoraMs() - (long long)(millis() - e.ms);
+  JsonDocument d;
+  d["n"] = logSeq;
+  d["ts"] = ts;
+  d["nivel"] = nomeNivel(e.nivel);
+  d["msg"] = e.msg;
+  d["up"] = e.ms / 1000;
+  String s;
+  serializeJson(d, s);
+  FirebaseJson j;
+  j.setJsonData(s);
+  String caminho = "/logs/" + String(logSeq % LOGS_SLOTS);
+  if (!Firebase.RTDB.setJSON(&fbdo, caminho.c_str(), &j)) {
+    Serial.printf("[log] nao enviou: %s\n", fbdo.errorReason().c_str());
+    return;  // tenta de novo na próxima volta
+  }
+  logSeq++;
+  prefs.putUInt("logSeq", logSeq);
+  Travado t;
+  // tira da fila só se ainda for o mesmo evento (com a fila cheia o mais antigo é descartado)
+  if (evQtd > 0 && eventos[evIni].ms == e.ms && strcmp(eventos[evIni].msg, e.msg) == 0) {
     evIni = (evIni + 1) % EVENTOS_MAX;
     evQtd--;
-    enviados++;
   }
 }
 
@@ -356,6 +380,7 @@ void releDesligadoSeguro() {
 void cuidarSensor();
 
 void darPulso() {
+  Travado t;
   cuidarSensor();  // usa a leitura mais nova do sensor
   Serial.println(">>> PULSO no rele (BOT)");
   bool fechadoNoPulso = sensorFechado;
@@ -699,8 +724,8 @@ void cuidarOta() {
     // 20 s aguenta qualquer soluço do Wi-Fi ou da gravação na memória.
     ArduinoOTA.setTimeout(20000);
     ArduinoOTA.onStart([]() {
+      otaEmCurso = true;  // a escuta (outra tarefa) passa a ignorar comandos
       digitalWrite(RELE_PIN, RELE_DESLIGA);
-      Firebase.RTDB.endStream(&stream);  // libera rede e memória só para receber o código
       prefs.putString("motivoRest", "atualizacao do codigo pelo Wi-Fi (OTA)");
       Serial.println("[ota] recebendo codigo novo...");
     });
@@ -718,6 +743,7 @@ void cuidarOta() {
 
 // Coisas que aconteceram e ainda vão para o /historico (ficam na memória se estiver sem internet)
 void guardarPendente(bool manual, unsigned long quandoMs) {
+  Travado t;
   if (locaisQtd >= LOCAIS_MAX) return;
   locaisMs[locaisQtd] = quandoMs;
   locaisEpoch[locaisQtd] = horaValida() ? agoraMs() - (long long)(millis() - quandoMs) : 0;
@@ -762,6 +788,7 @@ void registrarAberturaManual() {
 
 void cuidarSensor() {
   if (SENSOR_PIN < 0 || !filaSensor) return;
+  Travado t;
   MudancaSensor m;
   while (xQueueReceive(filaSensor, &m, 0) == pdTRUE) {
     bool primeira = !sensorLido;
@@ -834,56 +861,83 @@ void marcarFeito(const String& id) {
   idsPos = (idsPos + 1) % IDS_MAX;
 }
 
-bool gravarHistorico(const String& nome, const char* resultado, const String& comandoId) {
-  FirebaseJson j;
-  j.set("nome", nome);
-  j.set("acao", "acionar");
-  j.set("ts/.sv", "timestamp");  // hora do servidor
-  j.set("resultado", resultado);
-  j.set("comandoId", comandoId);
+const int HIST_MAX = 10;
+HistPend histFila[HIST_MAX];
+int histQtd = 0;
+
+const int APAGAR_MAX = 8;
+String apagarFila[APAGAR_MAX];
+int apagarQtd = 0;
+
+bool gravarHistorico(const HistPend& h) {
+  JsonDocument d;
+  d["nome"] = h.nome;
+  d["acao"] = "acionar";
+  // Hora do PULSO (não a da gravação): se o banco demorar, o site não erra a posição do portão
+  if (h.ts > 0) d["ts"] = h.ts;
+  else d["ts"][".sv"] = "timestamp";
+  d["resultado"] = h.resultado;
+  d["comandoId"] = h.id;
   // Com sensor: como estava o portão no instante do pulso (o site usa para não errar abrir/fechar)
-  if (strcmp(resultado, "ok") == 0 && pulsoTemSensor) j.set("fechadoAntes", pulsoFechadoAntes);
-  String caminho = "/historico/" + comandoId;  // chave = id do comando: tentar de novo não duplica
+  if (h.resultado == "ok" && h.temSensor) d["fechadoAntes"] = h.fechadoAntes;
+  String s;
+  serializeJson(d, s);
+  FirebaseJson j;
+  j.setJsonData(s);
+  String caminho = "/historico/" + h.id;  // chave = id do comando: tentar de novo não duplica
   if (Firebase.RTDB.setJSON(&fbdo, caminho.c_str(), &j)) return true;
   erroFirebase("gravar historico", fbdo.errorReason());
   return false;
 }
 
-// Histórico que falhou e apagamentos ficam para as próximas voltas do loop,
-// para o ESP32 voltar logo a escutar o botão.
-String histNome, histId;
-const char* histResultado = nullptr;
-int histTentativas = 0;
-const int APAGAR_MAX = 8;
-String apagarFila[APAGAR_MAX];
-int apagarQtd = 0;
+// Grava o mais antigo da fila (1 por volta). Desiste depois de 5 falhas.
+void enviarHistorico() {
+  HistPend h;
+  {
+    Travado t;
+    if (histQtd == 0) return;
+    h = histFila[0];
+  }
+  bool ok = gravarHistorico(h);
+  if (ok) ultimoSucessoFirebase = millis();
+  Travado t;
+  if (!ok && ++histFila[0].falhas < 5) return;
+  if (!ok) logar(ERRO, "Historico do comando de %s nao foi gravado (5 tentativas)", h.nome.c_str());
+  for (int i = 1; i < histQtd; i++) histFila[i - 1] = histFila[i];
+  histQtd--;
+}
 
 // Acionamentos feitos pela rede própria (sem internet) vão para o Histórico quando der.
 void enviarAcionamentosLocais() {
-  if (locaisQtd > 0) {  // 1 por volta
-    long long ts = locaisEpoch[0] ? locaisEpoch[0] : agoraMs() - (long long)(millis() - locaisMs[0]);
-    JsonDocument d;
-    bool manual = locaisManual[0];
-    d["nome"] = manual ? "Manual" : "Wi-Fi do ESP32";
-    d["acao"] = manual ? "manual" : "acionar";
-    d["ts"] = ts;
-    d["resultado"] = manual ? "manual" : "ok";
-    d["comandoId"] = manual ? "manual" : "local";
-    String s;
-    serializeJson(d, s);
-    FirebaseJson j;
-    j.setJsonData(s);
-    if (!Firebase.RTDB.pushJSON(&fbdo, "/historico", &j)) {
-      erroFirebase("gravar acionamento local", fbdo.errorReason());
-      return;
-    }
-    for (int i = 1; i < locaisQtd; i++) {
-      locaisMs[i - 1] = locaisMs[i];
-      locaisEpoch[i - 1] = locaisEpoch[i];
-      locaisManual[i - 1] = locaisManual[i];
-    }
-    locaisQtd--;
+  long long ts;
+  bool manual;
+  {
+    Travado t;
+    if (locaisQtd == 0) return;
+    ts = locaisEpoch[0] ? locaisEpoch[0] : agoraMs() - (long long)(millis() - locaisMs[0]);
+    manual = locaisManual[0];
   }
+  JsonDocument d;
+  d["nome"] = manual ? "Manual" : "Wi-Fi do ESP32";
+  d["acao"] = manual ? "manual" : "acionar";
+  d["ts"] = ts;
+  d["resultado"] = manual ? "manual" : "ok";
+  d["comandoId"] = manual ? "manual" : "local";
+  String s;
+  serializeJson(d, s);
+  FirebaseJson j;
+  j.setJsonData(s);
+  if (!Firebase.RTDB.pushJSON(&fbdo, "/historico", &j)) {
+    erroFirebase("gravar acionamento local", fbdo.errorReason());
+    return;
+  }
+  Travado t;
+  for (int i = 1; i < locaisQtd; i++) {
+    locaisMs[i - 1] = locaisMs[i];
+    locaisEpoch[i - 1] = locaisEpoch[i];
+    locaisManual[i - 1] = locaisManual[i];
+  }
+  locaisQtd--;
 }
 
 void apagarComando(const String& id) {
@@ -892,23 +946,27 @@ void apagarComando(const String& id) {
 }
 
 void apagarDepois(const String& id) {
+  Travado t;
   for (int i = 0; i < apagarQtd; i++)
     if (apagarFila[i] == id) return;
   if (apagarQtd < APAGAR_MAX) apagarFila[apagarQtd++] = id;
 }
 
-// A escuta pode "morrer calada" (sem erro): se a releitura achar um comando que ela não
-// entregou, a escuta é reaberta.
-bool lendoPorReleitura = false;
-bool reabrirEscuta = false;
+unsigned long ultimoLogReleitura = 0;
 
-void processarComando(const String& id, const String& nome, const String& acao, long long ts) {
+// Roda na tarefa da escuta (na hora em que o comando chega) ou no loop (releitura).
+// Não fala com o banco: só decide, dá o pulso e deixa o histórico na fila.
+void processarComando(const String& id, const String& nome, const String& acao, long long ts, bool releitura) {
+  Travado t;
   if (jaFeito(id)) {  // já executado: só tenta apagar de novo
     apagarDepois(id);
     return;
   }
   marcarFeito(id);
-  if (lendoPorReleitura) reabrirEscuta = true;
+  if (releitura && (ultimoLogReleitura == 0 || millis() - ultimoLogReleitura > LOG_REPETIDO_MS)) {
+    ultimoLogReleitura = millis();
+    logar(AVISO, "Comando lido pela releitura antes da escuta (a escuta atrasou ou caiu)");
+  }
 
   const char* resultado = "ok";
   long long idade = horaValida() ? agoraMs() - ts : 0;
@@ -925,17 +983,22 @@ void processarComando(const String& id, const String& nome, const String& acao, 
   } else {
     logar(AVISO, "Comando de %s recusado: %s (idade %lld ms)", nome.c_str(), resultado, idade);
   }
-  if (!gravarHistorico(nome, resultado, id)) {
-    histNome = nome;
-    histId = id;
-    histResultado = resultado;
-    histTentativas = 3;
+  if (histQtd < HIST_MAX) {
+    bool ok = strcmp(resultado, "ok") == 0;
+    HistPend& h = histFila[histQtd++];
+    h.id = id;
+    h.nome = nome;
+    h.resultado = resultado;
+    h.ts = ok ? ultimoPulsoEpochMs : (horaValida() ? agoraMs() : 0);
+    h.temSensor = ok && pulsoTemSensor;
+    h.fechadoAntes = pulsoFechadoAntes;
+    h.falhas = 0;
   }
   apagarDepois(id);
 }
 
 // Processa um objeto { id: {uid, nome, acao, ts}, ... } (do mais antigo para o mais novo)
-void processarLista(JsonObject lista) {
+void processarLista(JsonObject lista, bool releitura) {
   for (JsonPair kv : lista) {
     if (!kv.value().is<JsonObject>()) continue;
     JsonObject c = kv.value().as<JsonObject>();
@@ -943,31 +1006,38 @@ void processarLista(JsonObject lista) {
     String nome = c["nome"] | "?";
     String acao = c["acao"] | "";
     long long ts = (long long)(c["ts"] | 0.0);
-    processarComando(id, nome, acao, ts);
+    processarComando(id, nome, acao, ts, releitura);
   }
 }
 
-// Usa o comando que JÁ CHEGOU pela escuta (sem ler o banco de novo): pulso na hora.
-// Devolve false se não deu para entender o evento (aí cai na releitura normal).
-bool processarEventoDaEscuta() {
-  if (stream.dataTypeEnum() == firebase_rtdb_data_type_null) return true;  // apagaram um comando
-  if (stream.dataTypeEnum() != firebase_rtdb_data_type_json) return false;
-  String caminho = stream.dataPath();
-  String dados = stream.to<FirebaseJson>().raw();
+// A escuta roda numa TAREFA PRÓPRIA da biblioteca (não no loop): um envio lento ao banco
+// (estado, log, histórico) não atrasa mais o comando. Antes, cada "timed out" de 5 s no
+// loop deixava o toque de "parar" esperando, e às vezes ele chegava "antigo".
+volatile unsigned long escutaCaiuEm = 0;
+
+void aoReceberEscuta(FirebaseStream data) {
+  ultimoSucessoFirebase = millis();
+  if (otaEmCurso) return;
+  if (data.dataTypeEnum() != firebase_rtdb_data_type_json) return;  // null = apagaram um comando
+  String caminho = data.dataPath();
   JsonDocument doc;
-  if (deserializeJson(doc, dados) || !doc.is<JsonObject>()) return false;
-  if (caminho == "/") {  // lista inteira (ao começar a escutar)
-    processarLista(doc.as<JsonObject>());
-    return true;
+  if (deserializeJson(doc, data.jsonString()) || !doc.is<JsonObject>()) {
+    precisaChecar = true;
+    return;
   }
-  // um comando novo: caminho "/<id>" (sem outra barra)
-  if (caminho.length() > 1 && caminho.indexOf('/', 1) < 0) {
+  if (caminho == "/") {  // lista inteira (ao começar a escutar)
+    processarLista(doc.as<JsonObject>(), false);
+  } else if (caminho.length() > 1 && caminho.indexOf('/', 1) < 0) {  // um comando novo: "/<id>"
     JsonDocument um;
     um[caminho.substring(1)] = doc.as<JsonObject>();
-    processarLista(um.as<JsonObject>());
-    return true;
+    processarLista(um.as<JsonObject>(), false);
+  } else {
+    precisaChecar = true;  // evento estranho: confere lendo o banco
   }
-  return false;
+}
+
+void aoCairEscuta(bool tempoEsgotado) {
+  if (tempoEsgotado) escutaCaiuEm = millis();  // a biblioteca reconecta sozinha
 }
 
 bool checarComandos() {
@@ -988,9 +1058,7 @@ bool checarComandos() {
     return true;
   }
 
-  lendoPorReleitura = true;
-  processarLista(doc.as<JsonObject>());
-  lendoPorReleitura = false;
+  processarLista(doc.as<JsonObject>(), true);
   return true;
 }
 
@@ -1007,14 +1075,17 @@ bool publicarEstado() {
   d["reinicio"] = motivoReinicio();
   d["quedasWifi"] = wifiQuedas;
   d["foraWifiS"] = wifiForaTotalMs / 1000;
-  d["pulsos"] = pulsos;
-  if (ultimoPulsoEpochMs) d["ultimoPulsoTs"] = ultimoPulsoEpochMs;
   d["errosFirebase"] = errosFirebase;
   d["heap"] = ESP.getFreeHeap();
-  if (SENSOR_PIN >= 0 && sensorLido) {
-    d["sensorFechado"] = sensorFechado;
-    d["sensorTrocas"] = sensorTrocas;
-    if (sensorTsEpoch) d["sensorTs"] = sensorTsEpoch;
+  {
+    Travado t;
+    d["pulsos"] = pulsos;
+    if (ultimoPulsoEpochMs) d["ultimoPulsoTs"] = ultimoPulsoEpochMs;
+    if (SENSOR_PIN >= 0 && sensorLido) {
+      d["sensorFechado"] = sensorFechado;
+      d["sensorTrocas"] = sensorTrocas;
+      if (sensorTsEpoch) d["sensorTs"] = sensorTsEpoch;
+    }
   }
   String s;
   serializeJson(d, s);
@@ -1064,58 +1135,51 @@ void cuidarFirebase() {
   }
   if (!lacunaVerificada) verificarLacuna();
 
-  if (reabrirEscuta && streamIniciado) {
-    reabrirEscuta = false;
-    logar(AVISO, "A escuta nao entregou o comando (achado pela releitura): reabrindo a escuta");
-    Firebase.RTDB.endStream(&stream);
-    streamIniciado = false;
-    return;  // reabre na próxima volta
-  }
-
   if (!streamIniciado) {
     if (Firebase.RTDB.beginStream(&stream, "/comandos")) {
+      Firebase.RTDB.setStreamCallback(&stream, aoReceberEscuta, aoCairEscuta);
       streamIniciado = true;
       precisaChecar = true;
-      logar(INFO, "Escutando comandos do site");
+      logar(INFO, "Escutando comandos do site (tarefa propria)");
     } else {
       erroFirebase("iniciar escuta de comandos", stream.errorReason());
       return;
     }
   }
 
-  if (!Firebase.RTDB.readStream(&stream)) {
+  unsigned long caiu = escutaCaiuEm;
+  if (caiu != 0 && caiu != ultimaFalhaStream) {
+    ultimaFalhaStream = caiu;
     if (ultimoLogStream == 0 || millis() - ultimoLogStream > LOG_REPETIDO_MS) {
       ultimoLogStream = millis();
-      logar(AVISO, "Escuta de comandos caiu: %s (reconectando sozinho)", stream.errorReason().c_str());
+      logar(AVISO, "Escuta de comandos ficou sem resposta do servidor (reconectando sozinha)");
     }
-    ultimaFalhaStream = millis();
-  }
-  if (stream.streamTimeout()) ultimaFalhaStream = millis();
-  if (stream.streamAvailable()) {
-    if (processarEventoDaEscuta()) ultimoSucessoFirebase = millis();
-    else precisaChecar = true;  // evento estranho: confere lendo o banco
   }
 
-  // Escuta com problema no último minuto: relê /comandos a cada 3 s em vez de 30 s
+  // Escuta com problema no último minuto: relê /comandos a cada 3 s
   bool escutaInstavel = ultimaFalhaStream != 0 && millis() - ultimaFalhaStream < 60000;
   unsigned long intervalo = escutaInstavel ? CHECAGEM_RAPIDA_MS : CHECAGEM_INTERVALO_MS;
-  // No máximo UMA conversa com o banco por volta: cada uma pode travar uns 5 s, e
-  // enfileiradas o toque no botão esperava mais de 10 s e era recusado como "antigo".
-  if (precisaChecar || millis() - ultimaChecagem >= intervalo) {
-    precisaChecar = false;
-    if (checarComandos()) ultimoSucessoFirebase = millis();
-    ultimaChecagem = millis();  // conta do FIM: uma leitura lenta não toma todas as voltas
-  } else if (histTentativas > 0) {
-    histTentativas--;
-    if (gravarHistorico(histNome, histResultado, histId)) histTentativas = 0;
+  // No máximo UMA conversa com o banco por volta. O histórico vai primeiro: é ele que
+  // confirma o toque no site (tira o "Enviando…").
+  if (histQtd > 0) {
+    enviarHistorico();
   } else if (sensorMudou || millis() - ultimoEstado >= ESTADO_INTERVALO_MS) {
     sensorMudou = false;
     ultimoEstado = millis();
     if (publicarEstado()) ultimoSucessoFirebase = millis();
+  } else if (precisaChecar || millis() - ultimaChecagem >= intervalo) {
+    precisaChecar = false;
+    if (checarComandos()) ultimoSucessoFirebase = millis();
+    ultimaChecagem = millis();  // conta do FIM: uma leitura lenta não toma todas as voltas
   } else if (apagarQtd > 0) {
-    apagarComando(apagarFila[0]);  // se falhar, a releitura acha o comando e agenda de novo
-    for (int i = 1; i < apagarQtd; i++) apagarFila[i - 1] = apagarFila[i];
-    apagarQtd--;
+    String id;
+    {
+      Travado t;
+      id = apagarFila[0];
+      for (int i = 1; i < apagarQtd; i++) apagarFila[i - 1] = apagarFila[i];
+      apagarQtd--;
+    }
+    apagarComando(id);  // se falhar, a releitura acha o comando e agenda de novo
   } else if (locaisQtd > 0) {
     enviarAcionamentosLocais();
   } else if (!jaPulsou || millis() - ultimoPulso > 15000) {
@@ -1164,6 +1228,7 @@ const char* motivoReinicio() {
 
 void setup() {
   releDesligadoSeguro();  // PRIMEIRA coisa: relé desligado
+  trava = xSemaphoreCreateRecursiveMutex();
   pinMode(LED_PIN, OUTPUT);
   digitalWrite(LED_PIN, LOW);  // LED apagado
   iniciarSensor();

@@ -2,19 +2,47 @@ import { Component, computed, input } from '@angular/core';
 
 let instancia = 0;
 
-export type Ceu = 'dia' | 'tarde' | 'noite';
+export type Ceu = 'manha' | 'tarde' | 'noite';
 
-/** Céu pela hora do aparelho. */
+/** Céu pela hora do aparelho: manhã 5h–12h, tarde 12h–18h, noite 18h–5h. */
 export function ceuDaHora(hora: number): Ceu {
-  if (hora >= 6 && hora < 17) return 'dia';
-  if (hora >= 17 && hora < 19) return 'tarde';
+  if (hora >= 5 && hora < 12) return 'manha';
+  if (hora >= 12 && hora < 18) return 'tarde';
   return 'noite';
 }
 
-const CORES: Record<Ceu, { alto: string; baixo: string; parede: string; telhado: string; chao: string; rua: string }> = {
-  dia: { alto: '#3f7fc4', baixo: '#a9d2ee', parede: '#d9d3c7', telhado: '#8d4a3a', chao: '#8b929c', rua: '#4a515c' },
-  tarde: { alto: '#3b3a72', baixo: '#e8936a', parede: '#b3a49a', telhado: '#6f3a34', chao: '#6a6770', rua: '#38373f' },
-  noite: { alto: '#080d1a', baixo: '#1d2a47', parede: '#3b4456', telhado: '#2a2231', chao: '#2b3240', rua: '#171c26' },
+interface Paleta {
+  /** Céu: topo, meio e horizonte. */
+  ceu: [string, string, string];
+  /** Brilho em volta do sol ou da lua. */
+  brilho: string;
+  astro: string;
+  nuvem: string;
+  parede: string;
+  telhado: string;
+  chao: string;
+  rua: string;
+}
+
+const CORES: Record<Ceu, Paleta> = {
+  // manhã: azul vivo, limpo
+  manha: {
+    ceu: ['#1170e0', '#3d9cf2', '#b4e1ff'],
+    brilho: '#fff6c8', astro: '#fff1a6', nuvem: '#ffffff',
+    parede: '#dcd6ca', telhado: '#8d4a3a', chao: '#8b929c', rua: '#4a515c',
+  },
+  // tarde: céu dourado puxando para o rosa
+  tarde: {
+    ceu: ['#4b5bb0', '#d9788a', '#ffc27a'],
+    brilho: '#ffd08a', astro: '#ffad4d', nuvem: '#ffe1d0',
+    parede: '#cdb7a6', telhado: '#7a3b31', chao: '#7d7680', rua: '#3e3a45',
+  },
+  // noite: azul-marinho com estrelas e lua
+  noite: {
+    ceu: ['#040814', '#101b3d', '#2b3a6e'],
+    brilho: '#c9d6ff', astro: '#f4ecd0', nuvem: '#3a4670',
+    parede: '#3b4456', telhado: '#2a2231', chao: '#2b3240', rua: '#171c26',
+  },
 };
 
 /**
@@ -28,9 +56,10 @@ const CORES: Record<Ceu, { alto: string; baixo: string; parede: string; telhado:
     <svg class="cena" [class.movendo]="movendo()" [class.espiar]="espiar()" viewBox="0 0 360 232"
          preserveAspectRatio="xMidYMax meet" aria-hidden="true">
       <defs>
-        <linearGradient [attr.id]="id + 'ceu'" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" [attr.stop-color]="c().alto" />
-          <stop offset="1" [attr.stop-color]="c().baixo" />
+        <linearGradient [attr.id]="id + 'ceu'" gradientUnits="userSpaceOnUse" x1="0" y1="-40" x2="0" y2="200">
+          <stop offset="0" [attr.stop-color]="c().ceu[0]" />
+          <stop offset="0.55" [attr.stop-color]="c().ceu[1]" />
+          <stop offset="1" [attr.stop-color]="c().ceu[2]" />
         </linearGradient>
         <linearGradient [attr.id]="id + 'dentro'" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stop-color="#0b0e14" />
@@ -40,6 +69,10 @@ const CORES: Record<Ceu, { alto: string; baixo: string; parede: string; telhado:
           <stop offset="0" stop-color="#ffd98a" stop-opacity="0.85" />
           <stop offset="1" stop-color="#ffd98a" stop-opacity="0" />
         </radialGradient>
+        <radialGradient [attr.id]="id + 'brilho'">
+          <stop offset="0" [attr.stop-color]="c().brilho" stop-opacity="0.55" />
+          <stop offset="1" [attr.stop-color]="c().brilho" stop-opacity="0" />
+        </radialGradient>
         <clipPath [attr.id]="id + 'vao'">
           <rect x="70" y="92" width="220" height="108" />
         </clipPath>
@@ -47,20 +80,24 @@ const CORES: Record<Ceu, { alto: string; baixo: string; parede: string; telhado:
 
       <rect x="-800" y="-900" width="1960" height="1100" [attr.fill]="'url(#' + id + 'ceu)'" />
 
+      <!-- sol ou lua, com brilho em volta -->
+      <circle [attr.cx]="astro().x" [attr.cy]="astro().y" [attr.r]="astro().r * 4" [attr.fill]="'url(#' + id + 'brilho)'" />
       @if (ceu() === 'noite') {
         <g fill="#dfe8ff">
           <circle cx="22" cy="18" r="1.2" /><circle cx="66" cy="34" r="0.8" /><circle cx="118" cy="10" r="1" />
           <circle cx="232" cy="26" r="0.9" /><circle cx="268" cy="8" r="1.3" /><circle cx="344" cy="46" r="0.9" />
           <circle cx="-30" cy="40" r="1" /><circle cx="392" cy="12" r="1" /><circle cx="180" cy="-20" r="1.1" />
+          <circle cx="160" cy="30" r="0.7" opacity="0.7" /><circle cx="300" cy="64" r="0.7" opacity="0.6" />
+          <circle cx="40" cy="62" r="0.7" opacity="0.6" /><circle cx="-70" cy="10" r="0.9" /><circle cx="430" cy="40" r="0.8" />
         </g>
-        <path d="M322 14a13 13 0 1 0 11 20 10 10 0 0 1-11-20z" fill="#f4ecd0" />
+        <path d="M322 14a13 13 0 1 0 11 20 10 10 0 0 1-11-20z" [attr.fill]="c().astro" />
       } @else {
-        <circle cx="322" cy="30" r="14" [attr.fill]="ceu() === 'dia' ? '#ffe08a' : '#ffb35c'" />
-        <g fill="#ffffff" opacity="0.55">
-          <path d="M28 40a12 12 0 0 1 22-6 10 10 0 0 1 15 8 8 8 0 0 1-2 15H30a9 9 0 0 1-2-17z" />
-          <path d="M238 20a9 9 0 0 1 17-4 8 8 0 0 1 11 7 6 6 0 0 1-1 11h-26a7 7 0 0 1-1-14z" />
-        </g>
+        <circle [attr.cx]="astro().x" [attr.cy]="astro().y" [attr.r]="astro().r" [attr.fill]="c().astro" />
       }
+      <g [attr.fill]="c().nuvem" [attr.opacity]="ceu() === 'noite' ? 0.5 : 0.7">
+        <path d="M28 40a12 12 0 0 1 22-6 10 10 0 0 1 15 8 8 8 0 0 1-2 15H30a9 9 0 0 1-2-17z" />
+        <path d="M238 20a9 9 0 0 1 17-4 8 8 0 0 1 11 7 6 6 0 0 1-1 11h-26a7 7 0 0 1-1-14z" />
+      </g>
 
       <!-- chão e rua -->
       <rect x="-800" y="200" width="1960" height="600" [attr.fill]="c().rua" />
@@ -117,11 +154,11 @@ const CORES: Record<Ceu, { alto: string; baixo: string; parede: string; telhado:
 
       <!-- arandelas -->
       @for (x of arandelas; track x) {
-        @if (ceu() !== 'dia') {
+        @if (ceu() === 'noite') {
           <circle [attr.cx]="x" cy="112" r="24" [attr.fill]="'url(#' + id + 'luz)'" />
         }
         <rect [attr.x]="x - 4" y="102" width="8" height="14" rx="3" fill="#252d3a" />
-        <rect [attr.x]="x - 2.5" y="106" width="5" height="7" rx="1.5" [attr.fill]="ceu() === 'dia' ? '#cfd6df' : '#ffe3a3'" />
+        <rect [attr.x]="x - 2.5" y="106" width="5" height="7" rx="1.5" [attr.fill]="ceu() === 'noite' ? '#ffe3a3' : '#cfd6df'" />
       }
 
       <!-- planta -->
@@ -142,6 +179,14 @@ export class CenaPortao {
   protected readonly arandelas = [55, 305];
 
   protected readonly c = computed(() => CORES[this.ceu()]);
+  /** Sol alto de manhã, mais baixo e maior à tarde; a lua fica no alto. */
+  protected readonly astro = computed(() => {
+    switch (this.ceu()) {
+      case 'manha': return { x: 318, y: 26, r: 13 };
+      case 'tarde': return { x: 326, y: 50, r: 16 };
+      default: return { x: 326, y: 26, r: 13 };
+    }
+  });
   private readonly a = computed(() => Math.min(1, Math.max(0, this.abertura())));
   protected readonly transformacao = computed(() => `translateX(${(-this.a() * 212).toFixed(2)}px)`);
   protected readonly luzInterna = computed(() => (this.movendo() ? 0.9 : this.a() * 0.9));

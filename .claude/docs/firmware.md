@@ -85,3 +85,10 @@ Arduino IDE (placa "ESP32 Dev Module", Serial 115200). O PlatformIO também serv
 ## Escuta que para de entregar (firmware 1.7.1, 08/12/2026)
 - Visto na 1.7.0: nenhum pulso depois de reiniciar; os comandos só eram achados pela releitura de 30 s e recusados como "comando antigo" (14 a 71 s). A escuta não acusava erro. **Causa não determinada.**
 - 1.7.1: releitura de `/comandos` a cada **4 s** e, se ela achar um comando que a escuta não entregou, a escuta é reaberta (fica no log). Testado na placa em 08/12: comandos chegando em 0,3 a 0,4 s.
+
+## Escuta em tarefa própria (firmware 1.8.0, 08/12/2026)
+- Visto na 1.7.1 (log de 13:00): cada "response payload read timed out" travava o loop por 5 s. Como a escuta era lida no loop, o toque de **parar** chegava 2 a 4,5 s atrasado ou 45 s depois ("comando antigo"); o histórico (que confirma o toque no site) atrasou até 71 s e o `/estado` parou, então o site mostrou **offline**.
+- 1.8.0: a escuta roda numa **tarefa própria da biblioteca** (`setStreamCallback`), que decide e dá o pulso na hora, sem falar com o banco. Gravações ficam no loop, com o **histórico primeiro**. Uma trava (mutex recursivo) protege pulso, sensor, log e filas.
+- O histórico grava `ts` = **hora do pulso** (antes era a hora da gravação) e o `fechadoAntes` daquele pulso.
+- Releitura de `/comandos` a cada 6 s (3 s com a escuta instável). Compilado sem avisos; **ainda não testado na placa**.
+- A causa dos timeouts em si continua **não determinada**.

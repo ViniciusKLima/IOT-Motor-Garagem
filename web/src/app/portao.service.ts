@@ -221,8 +221,13 @@ export class PortaoService {
   readonly liberado = computed(() => !!this.usuario() && !!this.acesso());
 
   readonly espOnline = computed(() => {
-    const visto = this.estado()?.visto;
-    return typeof visto === 'number' && this.agoraServidor() - visto < OFFLINE_APOS_MS;
+    // Sinal de vida: o "visto" do /estado OU um comando que o ESP32 acabou de executar
+    // (com o banco lento, o histórico às vezes chega antes do próximo "visto").
+    const visto = Math.max(
+      this.estado()?.visto ?? 0,
+      ...this.historico().filter((h) => h.comandoId?.startsWith('site-') || h.comandoId?.startsWith('atalho-')).map((h) => h.ts),
+    );
+    return visto > 0 && this.agoraServidor() - visto < OFFLINE_APOS_MS;
   });
 
   /** Buscando o estado: acabou de abrir ou de voltar e ainda não chegou sinal novo. */
