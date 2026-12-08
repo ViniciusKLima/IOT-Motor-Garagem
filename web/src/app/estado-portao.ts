@@ -13,6 +13,10 @@
 // FECHADO ou não) corrige a estimativa: cada pulso do histórico traz
 // `fechadoAntes` (como o sensor estava na hora do pulso) e a máquina se
 // realinha com isso antes de aplicar o pulso.
+//
+// O sensor não é instantâneo: ao abrir, o ímã leva uns 3 a 4 s para se afastar
+// (medido em 08/12/2026), e ao fechar o portão pode chegar um pouco depois do
+// tempo de curso. Nesses intervalos a leitura NÃO desmente o movimento.
 // ============================================================
 
 export type Destino = 'aberto' | 'fechado';
@@ -30,6 +34,25 @@ export interface Movimento {
 }
 
 export const INICIAL: Movimento = { abertura: 0, destino: 'fechado', movendo: false, desde: 0 };
+
+/** Abrindo há menos que isso, o sensor ainda pode ler "fechado". */
+const SOLTAR_MOVENDO_MS = 6000;
+/** Parado depois de abrir menos que isso (em tempo de curso), o ímã pode ter ficado encostado. */
+const SOLTAR_PARADO_MS = 4000;
+/** Passou o tempo de fechar e o sensor ainda não encostou: espera mais isso antes de desistir. */
+const CHEGAR_MS = 6000;
+
+/** O sensor ainda pode estar dizendo "fechado" por causa do começo de uma abertura? */
+function aindaEncostado(s: Movimento, t: number, cursoMs: number): boolean {
+  if (s.destino !== 'aberto') return false;
+  if (s.movendo) return t - s.desde < SOLTAR_MOVENDO_MS;
+  return s.abertura > 0 && s.abertura * cursoMs <= SOLTAR_PARADO_MS;
+}
+
+/** A estimativa acabou de "fechar", mas o portão real pode estar terminando o curso. */
+function quaseFechado(s: Movimento, t: number): boolean {
+  return !s.movendo && s.abertura <= 0 && s.desde > 0 && t - s.desde < CHEGAR_MS;
+}
 
 function limitar(v: number): number {
   return Math.min(1, Math.max(0, v));
@@ -61,9 +84,12 @@ export function pulso(
   fechadoAntes?: boolean,
 ): { m: Movimento; acao: AcaoPulso } {
   let s = assentar(m, t, cursoMs);
-  if (fechadoAntes === true) {
+  if (fechadoAntes === true && !aindaEncostado(s, t, cursoMs)) {
     // O sensor dizia "fechado": o portão estava fechado (mesmo que tenha sido fechado pelo controle).
     s = { abertura: 0, destino: 'fechado', movendo: false, desde: t };
+  } else if (fechadoAntes === false && quaseFechado(s, t)) {
+    // Ainda estava terminando de fechar: este toque para o portão.
+    return { m: { abertura: 0.1, destino: 'fechado', movendo: false, desde: t }, acao: 'parar' };
   } else if (fechadoAntes === false && !s.movendo && s.abertura <= 0) {
     // O sensor dizia "não fechado", mas a estimativa achava fechado: alguém abriu pelo controle.
     s = { abertura: 1, destino: 'aberto', movendo: false, desde: t };
@@ -90,6 +116,29 @@ export function faseEm(m: Movimento, t: number, cursoMs: number): Fase {
   if (s.abertura <= 0) return 'fechado';
   if (s.abertura >= 1) return 'aberto';
   return 'parado';
+}
+
+/**
+ * O que mostrar na tela: a estimativa, corrigida pelo sensor de "fechado".
+ * `sensorTs` = quando o sensor mudou pela última vez.
+ */
+export function faseComSensor(
+  m: Movimento,
+  t: number,
+  cursoMs: number,
+  sensor: boolean,
+  sensorTs?: number,
+): Fase {
+  const s = assentar(m, t, cursoMs);
+  const f = faseEm(m, t, cursoMs);
+  if (sensor) {
+    // Encostou DEPOIS de o portão parar: fecharam pelo controle.
+    const encostouDepois = !s.movendo && sensorTs !== undefined && sensorTs > s.desde + 1000;
+    if ((f === 'abrindo' || f === 'parado') && aindaEncostado(s, t, cursoMs) && !encostouDepois) return f;
+    return 'fechado';
+  }
+  if (f !== 'fechado') return f;
+  return quaseFechado(s, t) ? 'fechando' : 'aberto';
 }
 
 /** Reproduz uma lista de pulsos (em ordem crescente de tempo). */

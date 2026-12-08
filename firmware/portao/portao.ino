@@ -51,7 +51,7 @@
 
 #include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.7.0";
+const char* FW_VERSAO = "1.7.1";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -90,7 +90,7 @@ const int LED_PIN = LED_BUILTIN;
 
 // Tempos
 const unsigned long ESTADO_INTERVALO_MS = 10000;   // "estou vivo" no banco (o site considera offline após 30 s)
-const unsigned long CHECAGEM_INTERVALO_MS = 30000; // relê /comandos mesmo sem aviso do stream
+const unsigned long CHECAGEM_INTERVALO_MS = 4000;  // relê /comandos mesmo sem aviso da escuta (menor que IDADE_MAX_MS)
 const unsigned long WIFI_RETRY_MS = 20000;         // força nova tentativa de Wi-Fi
 const unsigned long SEM_FIREBASE_REINICIA_MS = 10UL * 60UL * 1000UL; // 10 min sem sucesso = reinicia
 const unsigned long LOG_REPETIDO_MS = 5UL * 60UL * 1000UL;  // não repetir o mesmo aviso antes disso
@@ -897,12 +897,18 @@ void apagarDepois(const String& id) {
   if (apagarQtd < APAGAR_MAX) apagarFila[apagarQtd++] = id;
 }
 
+// A escuta pode "morrer calada" (sem erro): se a releitura achar um comando que ela não
+// entregou, a escuta é reaberta.
+bool lendoPorReleitura = false;
+bool reabrirEscuta = false;
+
 void processarComando(const String& id, const String& nome, const String& acao, long long ts) {
   if (jaFeito(id)) {  // já executado: só tenta apagar de novo
     apagarDepois(id);
     return;
   }
   marcarFeito(id);
+  if (lendoPorReleitura) reabrirEscuta = true;
 
   const char* resultado = "ok";
   long long idade = horaValida() ? agoraMs() - ts : 0;
@@ -982,7 +988,9 @@ bool checarComandos() {
     return true;
   }
 
+  lendoPorReleitura = true;
   processarLista(doc.as<JsonObject>());
+  lendoPorReleitura = false;
   return true;
 }
 
@@ -1055,6 +1063,14 @@ void cuidarFirebase() {
     logar(INFO, "Conectado ao Firebase (login do ESP32 ok)");
   }
   if (!lacunaVerificada) verificarLacuna();
+
+  if (reabrirEscuta && streamIniciado) {
+    reabrirEscuta = false;
+    logar(AVISO, "A escuta nao entregou o comando (achado pela releitura): reabrindo a escuta");
+    Firebase.RTDB.endStream(&stream);
+    streamIniciado = false;
+    return;  // reabre na próxima volta
+  }
 
   if (!streamIniciado) {
     if (Firebase.RTDB.beginStream(&stream, "/comandos")) {

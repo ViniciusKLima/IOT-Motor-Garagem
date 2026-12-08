@@ -32,7 +32,7 @@ import {
   DataSnapshot,
 } from 'firebase/database';
 import { environment } from '../environments/environment';
-import { AcaoPulso, Fase, aberturaEm, faseEm, reproduzir } from './estado-portao';
+import { AcaoPulso, Fase, aberturaEm, faseComSensor, faseEm, reproduzir } from './estado-portao';
 
 // ============================================================
 // Estrutura do banco (ver .claude/docs/app-e-firebase.md):
@@ -110,8 +110,6 @@ export interface ItemHistorico {
 
 /** ESP32 sem dar sinal por mais que isso = offline. */
 const OFFLINE_APOS_MS = 30000;  // o ESP32 avisa a cada 10 s
-/** Depois de um pulso, tempo que o sensor pode demorar para soltar (portão começando a abrir). */
-const SENSOR_SOLTAR_MS = 6000;
 /** Tempo máximo esperando o ESP32 confirmar um comando no /historico. */
 const ESPERA_CONFIRMACAO_MS = 12000;
 /** Sem resposta do banco nesse tempo, manda o mesmo comando também por HTTPS. */
@@ -257,28 +255,15 @@ export class PortaoService {
   /** O que cada item do histórico fez (abrir / fechar / parar). */
   readonly acoes = computed<Map<string, AcaoPulso>>(() => this.reproducao().acoes);
 
-  /** Hora do último pulso confirmado (0 = nenhum). */
-  private readonly ultimoPulsoOk = computed(() =>
-    this.historico().reduce((m, h) => (h.resultado === 'ok' && h.ts > m ? h.ts : m), 0),
-  );
-
   readonly fase = computed<Fase>(() => {
     const t = this.agoraServidor();
-    let f = faseEm(this.reproducao().m, t, this.cursoMs());
-    // Com o sensor reed instalado, ele manda no que é FATO:
-    //  - sensor ativo = fechado (mesmo que tenha fechado pelo controle ou antes do tempo estimado);
-    //  - sensor separado e a estimativa achava fechado = foi aberto por fora (controle).
+    const m = this.reproducao().m;
     const sensor = this.estado()?.sensorFechado;
+    // Com o sensor reed instalado, ele corrige a estimativa (ver estado-portao.ts)
     if (this.sensorConfiavel() && typeof sensor === 'boolean') {
-      if (sensor) {
-        // Logo depois de um pulso de abrir o sensor ainda leva um instante para soltar
-        const recente = t - this.ultimoPulsoOk() < SENSOR_SOLTAR_MS;
-        if (!(f === 'abrindo' && recente)) f = 'fechado';
-      } else if (f === 'fechado') {
-        f = 'aberto';
-      }
+      return faseComSensor(m, t, this.cursoMs(), sensor, this.estado()?.sensorTs);
     }
-    return f;
+    return faseEm(m, t, this.cursoMs());
   });
 
   /** 0 = fechado, 1 = aberto (para a ilustração). */
@@ -286,7 +271,8 @@ export class PortaoService {
     const f = this.fase();
     if (f === 'fechado') return 0;
     if (f === 'aberto') return 1;
-    return aberturaEm(this.reproducao().m, this.agoraServidor(), this.cursoMs());
+    const a = aberturaEm(this.reproducao().m, this.agoraServidor(), this.cursoMs());
+    return f === 'fechando' ? Math.max(0.05, a) : a;  // ainda não encostou: mostra uma fresta
   });
 
   /** Destino do último movimento (para o rótulo de "Parado no meio"). */

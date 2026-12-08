@@ -81,3 +81,7 @@ O que faz: escuta `/comandos` (stream + releitura a cada 30 s), valida (hora NTP
 
 ## Ferramentas
 Arduino IDE (placa "ESP32 Dev Module", Serial 115200). O PlatformIO também serve se o Vinícius preferir.
+
+## Escuta que para de entregar (firmware 1.7.1, 08/12/2026)
+- Visto na 1.7.0: nenhum pulso depois de reiniciar; os comandos só eram achados pela releitura de 30 s e recusados como "comando antigo" (14 a 71 s). A escuta não acusava erro. **Causa não determinada.**
+- 1.7.1: releitura de `/comandos` a cada **4 s** e, se ela achar um comando que a escuta não entregou, a escuta é reaberta (fica no log). Testado na placa em 08/12: comandos chegando em 0,3 a 0,4 s.
