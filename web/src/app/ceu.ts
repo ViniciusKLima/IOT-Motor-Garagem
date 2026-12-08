@@ -93,14 +93,25 @@ const limitar = (v: number) => Math.min(1, Math.max(0, v));
 /** Transição suave (sem "quina" ao passar de um ponto para o outro). */
 const suave = (t: number) => t * t * (3 - 2 * t);
 
-/** Posição num arco de um lado ao outro do céu (p = 0..1 do trajeto). */
-function arco(p: number, rMin: number, rMax: number): { x: number; y: number; r: number; alt: number } {
+/** Altura do astro perto do horizonte (já acima do beiral nas pontas). */
+const Y_BAIXO = 22;
+
+/** Posição num arco de um lado ao outro do céu, sempre acima do telhado (p = 0..1 do trajeto). */
+function arco(p: number, yAlto: number, xIni: number, rMin: number, rMax: number): { x: number; y: number; r: number; alt: number } {
   const alt = Math.sin(Math.PI * p);
-  return { x: -10 + p * 380, y: 96 - alt * 84, r: rMax - (rMax - rMin) * alt, alt };
+  const x = xIni + p * (330 - xIni);
+  const r = rMax - (rMax - rMin) * alt;
+  // altura do telhado no ponto mais alto embaixo do astro (bico em 180,18; beirais em y=70)
+  const telhado = 18 + (52 * Math.max(0, Math.abs(x - 180) - r)) / 154;
+  return { x, y: Math.min(Y_BAIXO - alt * (Y_BAIXO - yAlto), telhado - r - 4), r, alt };
 }
 
-/** Céu para uma hora do dia (0..24, com fração: 13.5 = 13h30). */
-export function ceuEm(horaBruta: number): Ceu {
+/**
+ * Céu para uma hora do dia (0..24, com fração: 13.5 = 13h30).
+ * `yAlto` = altura do sol/lua no ponto mais alto (coordenada do desenho; menor = mais em cima).
+ * `xIni` = onde o trajeto começa (mais à direita quando o cartão de estado ocupa o canto).
+ */
+export function ceuEm(horaBruta: number, yAlto = -10, xIni = 30): Ceu {
   const hora = ((horaBruta % 24) + 24) % 24;
   let i = 0;
   while (i < PONTOS.length - 2 && PONTOS[i + 1].hora <= hora) i++;
@@ -116,14 +127,14 @@ export function ceuEm(horaBruta: number): Ceu {
 
   let sol: Astro | null = null;
   if (hora > NASCER && hora < POR) {
-    const s = arco((hora - NASCER) / (POR - NASCER), 12, 16);
+    const s = arco((hora - NASCER) / (POR - NASCER), yAlto, xIni, 12, 15);
     const alto = limitar(s.alt * 1.6);
     sol = { x: s.x, y: s.y, r: s.r, cor: misturar('#ff9a3d', '#fff4b8', alto), brilho: misturar('#ffb070', '#fff6c8', alto) };
   }
   let lua: Astro | null = null;
   const noite = hora >= LUA_SOBE ? hora - LUA_SOBE : hora < LUA_DESCE ? hora + 24 - LUA_SOBE : -1;
   if (noite >= 0) {
-    const m = arco(noite / (LUA_DESCE + 24 - LUA_SOBE), 12, 13);
+    const m = arco(noite / (LUA_DESCE + 24 - LUA_SOBE), yAlto, xIni, 12, 13);
     lua = { x: m.x, y: m.y, r: 13, cor: '#f4ecd0', brilho: '#c9d6ff' };
   }
 

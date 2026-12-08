@@ -39,3 +39,19 @@ test('sol sobe e desce: mais alto perto do meio-dia', () => {
   assert.ok(ceuEm(12).sol.y < ceuEm(8).sol.y);
   assert.ok(ceuEm(12).sol.y < ceuEm(17).sol.y);
 });
+
+test('sol e lua nunca passam por trás do telhado', () => {
+  // telhado da cena: bico em (180,18), beirais em y=70 de x=26 a x=334
+  const telhado = (x) => (x < 26 || x > 334 ? 70 : 18 + 52 * (Math.abs(x - 180) / 154));
+  for (let m = 0; m < 24 * 60; m += 5) for (const xIni of [30, 170, 200]) {
+    const c = ceuEm(m / 60, -10, xIni);
+    for (const a of [c.sol, c.lua]) {
+      if (!a) continue;
+      for (let dx = -a.r; dx <= a.r; dx += 1) {
+        const baixo = a.y + Math.sqrt(a.r * a.r - dx * dx);
+        assert.ok(baixo < telhado(a.x + dx), `${m / 60}h`);
+      }
+      assert.ok(a.x - a.r > 0 && a.x + a.r < 360 && a.y - a.r > -36, `${m / 60}h fora da tela`);
+    }
+  }
+});

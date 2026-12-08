@@ -1,4 +1,4 @@
-import { Component, computed, input } from '@angular/core';
+import { Component, DestroyRef, ElementRef, afterNextRender, computed, inject, input, signal, viewChild } from '@angular/core';
 import { ceuEm } from './ceu';
 
 let instancia = 0;
@@ -18,7 +18,7 @@ const NUVENS: [number, number, number, number][] = [
 @Component({
   selector: 'app-cena-portao',
   template: `
-    <svg class="cena" [class.movendo]="movendo()" [class.espiar]="espiar()" viewBox="0 0 360 232"
+    <svg #cena class="cena" [class.movendo]="movendo()" [class.espiar]="espiar()" viewBox="0 -36 360 268"
          preserveAspectRatio="xMidYMax meet" aria-hidden="true">
       <defs>
         <linearGradient [attr.id]="id + 'ceu'" gradientUnits="userSpaceOnUse" x1="0" y1="-40" x2="0" y2="200">
@@ -160,7 +160,34 @@ export class CenaPortao {
   protected readonly arandelas = [55, 305];
 
   protected readonly nuvens = NUVENS;
-  protected readonly c = computed(() => ceuEm(this.hora()));
+  protected readonly c = computed(() => ceuEm(this.hora(), this.area().yAlto, this.area().xIni));
+
+  // O desenho preenche formatos diferentes: com mais céu na tela, o sol e a lua sobem mais,
+  // sem entrar atrás do cartão de estado (uns 120 x 270 px no canto de cima). Com pouco céu
+  // (multimídia do carro), o trajeto passa à direita do cartão.
+  private readonly svg = viewChild.required<ElementRef<SVGSVGElement>>('cena');
+  private readonly area = signal({ yAlto: -10, xIni: 30 });
+
+  constructor() {
+    const destruir = inject(DestroyRef);
+    afterNextRender(() => {
+      const observador = new ResizeObserver(([e]) => {
+        const { width, height } = e.contentRect;
+        if (!width || !height) return;
+        const escala = Math.min(width / 360, height / 268);
+        const topo = 232 - height / escala;  // coordenada do desenho na borda de cima
+        const abaixoDoCartao = topo + 120 / escala + 13;
+        if (abaixoDoCartao <= -10) {
+          this.area.set({ yAlto: abaixoDoCartao, xIni: 30 });
+        } else {
+          const margem = (width - 360 * escala) / 2;
+          this.area.set({ yAlto: -10, xIni: Math.min(200, Math.max(30, (270 - margem) / escala)) });
+        }
+      });
+      observador.observe(this.svg().nativeElement);
+      destruir.onDestroy(() => observador.disconnect());
+    });
+  }
   protected readonly brilho = computed(() => this.c().sol?.brilho ?? this.c().lua?.brilho ?? '#ffffff');
   private readonly a = computed(() => Math.min(1, Math.max(0, this.abertura())));
   protected readonly transformacao = computed(() => `translateX(${(-this.a() * 212).toFixed(2)}px)`);
