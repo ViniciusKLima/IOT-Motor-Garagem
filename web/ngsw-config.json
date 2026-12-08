@@ -25,6 +25,13 @@
       }
     }
   ],
+  "dataGroups": [
+    {
+      "name": "fontes",
+      "urls": ["https://fonts.googleapis.com/**", "https://fonts.gstatic.com/**"],
+      "cacheConfig": { "strategy": "performance", "maxSize": 20, "maxAge": "30d" }
+    }
+  ],
   "navigationUrls": [
     "/**",
     "!/**/*.*",

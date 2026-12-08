@@ -93,3 +93,12 @@ Fechado → toque → Abrindo → (9 s) → Aberto → toque → Fechando → (9
 
 ## Ícones de origem no Histórico (08/12/2026)
 Bolinha de 38 px antes de cada linha: **globo** azul (site), **ondas de voz** em degradê rosa/roxo/ciano (atalho; desenho próprio, não é o logo da Siri), **controle** âmbar (manual), **Wi-Fi** verde (rede do ESP32), ponto cinza (registro antigo, sem origem).
+
+## Redesenho de 08/12/2026 (vale sobre o que está acima)
+O protótipo antigo deixou de ser a referência. O código em `web/src/app` e `web/src/styles.css` é a fonte.
+- **Marca/cabeçalho:** "Garagem", chip de situação, avatar com menu (Sair). Navegação com três abas: Portão, Histórico, Sistema (embaixo no celular em pé; no topo em telas largas).
+- **Tipos:** Bricolage Grotesque nos títulos e no estado; Inter no resto.
+- **Portão:** cena da casa em SVG (`cena-portao.ts`; céu conforme a hora, carro atrás das grades, sinaleira piscando no movimento), botão largo, última atividade.
+- **Histórico:** atividade recente (mínimo 15 registros) + calendário de calor do mês, resumo e uso por pessoa. Tocar num dia troca a lista e mostra a linha do tempo de 24 h.
+- **Telas baixas deitadas (multimídia do carro):** só cena e botão, sem rolagem.
+- **Abertura:** animação já no `index.html`; último estado guardado no aparelho (`localStorage`); "Conectando" por até 7 s antes de dizer offline.

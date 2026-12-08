@@ -5,7 +5,7 @@
     <title>Portão da garagem</title>
     <base href="/" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#12161C" />
+    <meta name="theme-color" content="#0f141b" />
     <meta name="description" content="Abrir o portão da garagem pelo celular." />
     <meta name="robots" content="noindex" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -17,10 +17,33 @@
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <!-- fontes sem travar a abertura do app -->
+    <link rel="stylesheet" media="print" onload="this.media='all'"
+          href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600;700&display=swap" />
+    <style>
+      /* tela de abertura: aparece antes do programa carregar */
+      body { margin: 0; background: #0f141b; color: #9aa6b2; font-family: Inter, system-ui, sans-serif; }
+      .abertura { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column;
+                  align-items: center; justify-content: center; gap: 20px; font-size: 14px; }
+      .abertura p { margin: 0; }
+      .abertura-portao { width: 96px; height: 64px; display: flex; justify-content: space-between; padding: 6px 8px 0;
+                         border: 4px solid #2c3746; border-bottom: 0; border-radius: 10px 10px 0 0; overflow: hidden; }
+      .abertura-portao i { width: 8px; border-radius: 3px 3px 0 0; background: #7ab8ff; animation: abre 1.1s ease-in-out infinite; }
+      .abertura-portao i:nth-child(2) { animation-delay: .08s; }
+      .abertura-portao i:nth-child(3) { animation-delay: .16s; }
+      .abertura-portao i:nth-child(4) { animation-delay: .24s; }
+      .abertura-portao i:nth-child(5) { animation-delay: .32s; }
+      @keyframes abre { 0%, 100% { transform: translateY(0); opacity: 1; } 50% { transform: translateY(60%); opacity: .35; } }
+      @media (prefers-reduced-motion: reduce) { .abertura-portao i { animation: none; } }
+    </style>
   </head>
   <body>
-    <app-root></app-root>
+    <app-root>
+      <div class="abertura" role="status">
+        <div class="abertura-portao" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+        <p>Abrindo o portão da garagem…</p>
+      </div>
+    </app-root>
     <noscript>Ative o JavaScript para usar o app do portão.</noscript>
   </body>
 </html>

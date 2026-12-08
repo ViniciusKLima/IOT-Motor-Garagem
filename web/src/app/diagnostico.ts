@@ -1,4 +1,4 @@
-import { Component, DestroyRef, computed, inject, output, signal } from '@angular/core';
+import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { ControleLocal } from './controle-local';
 import { PortaoService } from './portao.service';
 
@@ -8,12 +8,7 @@ import { PortaoService } from './portao.service';
   imports: [ControleLocal],
   template: `
     <main class="diagnostico">
-      <button type="button" class="voltar" (click)="voltar.emit()">
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
-        Voltar
-      </button>
-      <h2 class="historico-titulo">Diagnóstico do ESP32</h2>
+      <h2 class="titulo-secao">Sistema do portão</h2>
 
       <div class="diag-colunas">
       <div class="diag-col">
@@ -69,9 +64,9 @@ import { PortaoService } from './portao.service';
       </div>
 
       @if (!srv.logsCarregados()) {
-        <div class="cartao-vazio">Carregando…</div>
+        <div class="cartao vazio">Carregando…</div>
       } @else if (linhas().length === 0) {
-        <div class="cartao-vazio">
+        <div class="cartao vazio">
           @if (soProblemas() && srv.logs().length) {
             Nenhum aviso ou erro registrado.
           } @else {
@@ -95,7 +90,6 @@ import { PortaoService } from './portao.service';
 })
 export class Diagnostico {
   protected readonly srv = inject(PortaoService);
-  readonly voltar = output<void>();
   protected readonly soProblemas = signal(false);
 
   private readonly fmtHora = new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' });

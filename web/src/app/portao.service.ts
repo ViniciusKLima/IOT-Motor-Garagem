@@ -4,8 +4,11 @@ import {
   Auth,
   GoogleAuthProvider,
   User,
-  getAuth,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
   getRedirectResult,
+  indexedDBLocalPersistence,
+  initializeAuth,
   onAuthStateChanged,
   signInWithPopup,
   signInWithRedirect,
@@ -118,6 +121,38 @@ const RECONECTAR_APOS_MS = 20000;
 /** O portão leva 9 s para abrir ou fechar por completo (medido em 25/11/2026). */
 const CONFIG_PADRAO: ConfigApp = { sensorInstalado: false, tempoCursoMs: 9000 };
 
+// ---------- memória do aparelho: o app abre mostrando o último estado conhecido ----------
+const CHAVE_CACHE = 'portao.cache.v1';
+/** Marca que há um login por redirecionamento para concluir. */
+const CHAVE_REDIRECT = 'portao.redirect';
+/** Tempo mostrando "Conectando" antes de afirmar que o ESP32 está offline. */
+const CARENCIA_MS = 7000;
+
+interface Cache {
+  uid: string;
+  nome: string;
+  estado?: EstadoEsp | null;
+  config?: ConfigApp;
+  historico?: ItemHistorico[];
+}
+
+function lerCache(): Cache | null {
+  try {
+    const c = JSON.parse(localStorage.getItem(CHAVE_CACHE) ?? 'null') as Cache | null;
+    return c?.uid && c.nome ? c : null;
+  } catch {
+    return null;
+  }
+}
+
+function guardarCache(dados: Partial<Cache>): void {
+  try {
+    localStorage.setItem(CHAVE_CACHE, JSON.stringify({ ...lerCache(), ...dados }));
+  } catch {
+    // sem espaço ou navegação privada: só perde o atalho de abertura
+  }
+}
+
 function lerHistorico(s: DataSnapshot): ItemHistorico[] {
   const itens: ItemHistorico[] = [];
   s.forEach((filho) => {
@@ -162,10 +197,12 @@ export class PortaoService {
   readonly historico = signal<ItemHistorico[]>([]);
   readonly historicoCarregado = signal(false);
   readonly pendente = signal<{ id: string; desde: number; tsServidor: number } | null>(null);
-  /** Histórico da aba Histórico (pode ser filtrado por dia). */
-  readonly historicoTela = signal<ItemHistorico[]>([]);
-  readonly historicoTelaCarregado = signal(false);
-  private pararHistoricoTela?: Unsubscribe;
+  /** Registros do mês aberto no calendário do Histórico. */
+  readonly mesItens = signal<ItemHistorico[]>([]);
+  readonly mesCarregado = signal(false);
+  private pararHistoricoMes?: Unsubscribe;
+  /** Início da última (re)conexão: dá um tempo antes de dizer que está offline. */
+  private readonly reconectandoDesde = signal(Date.now());
   /** Log técnico do ESP32 (só carrega com a tela de Diagnóstico aberta). */
   readonly logs = signal<EventoLog[]>([]);
   readonly logsCarregados = signal(false);
@@ -189,6 +226,11 @@ export class PortaoService {
     const visto = this.estado()?.visto;
     return typeof visto === 'number' && this.agoraServidor() - visto < OFFLINE_APOS_MS;
   });
+
+  /** Buscando o estado: acabou de abrir ou de voltar e ainda não chegou sinal novo. */
+  readonly conectando = computed(
+    () => !this.espOnline() && this.relogio() - this.reconectandoDesde() < CARENCIA_MS,
+  );
 
   private readonly cursoMs = computed(() => Math.max(1000, this.config().tempoCursoMs || CONFIG_PADRAO.tempoCursoMs));
 
@@ -253,7 +295,9 @@ export class PortaoService {
   constructor() {
     if (!this.configurado) return;
     const app: FirebaseApp = initializeApp(environment.firebase);
-    this.auth = getAuth(app);
+    // Sem o "popupRedirectResolver" aqui o app não espera o iframe do Google para saber quem
+    // está logado (era parte da demora ao abrir). Ele só é usado na hora de entrar.
+    this.auth = initializeAuth(app, { persistence: [indexedDBLocalPersistence, browserLocalPersistence] });
     this.db = getDatabase(app);
     const db = this.db;
 
@@ -271,13 +315,18 @@ export class PortaoService {
         escondidoEm = Date.now();
       } else if (escondidoEm && Date.now() - escondidoEm > RECONECTAR_APOS_MS) {
         escondidoEm = 0;
+        this.relogio.set(Date.now());
+        this.reconectandoDesde.set(Date.now());
         goOffline(db);
         goOnline(db);
       }
     });
 
     // Volta do login por redirecionamento (celular / app instalado)
-    getRedirectResult(this.auth).catch((e) => this.erroLogin.set(this.mensagemErro(e)));
+    if (localStorage.getItem(CHAVE_REDIRECT)) {
+      localStorage.removeItem(CHAVE_REDIRECT);
+      getRedirectResult(this.auth, browserPopupRedirectResolver).catch((e) => this.erroLogin.set(this.mensagemErro(e)));
+    }
 
     onAuthStateChanged(this.auth, (u) => {
       this.usuario.set(u);
@@ -286,6 +335,24 @@ export class PortaoService {
       this.pararAcesso = undefined;
       this.acesso.set(u ? undefined : null);
       if (!u) return;
+      this.reconectandoDesde.set(Date.now());
+
+      // Já conhecido neste aparelho: mostra o app na hora e confere a lista em segundo plano
+      // (quem manda são as regras do banco, não esta tela).
+      let escutando = false;
+      const cache = lerCache();
+      if (cache?.uid === u.uid) {
+        this.estado.set(cache.estado ?? null);
+        this.config.set({ ...CONFIG_PADRAO, ...cache.config });
+        if (cache.historico?.length) {
+          this.historico.set(cache.historico);
+          this.historicoCarregado.set(true);
+        }
+        this.acesso.set({ nome: cache.nome });
+        escutando = true;
+        this.escutarLogado(db);
+      }
+      void this.buscarEstado(u);
 
       const email = u.email ?? '';
       this.pararAcesso = onValue(
@@ -293,10 +360,13 @@ export class PortaoService {
         (s) => {
           const nome = s.val()?.nome;
           if (typeof nome === 'string' && nome) {
-            const novo = !this.acesso();
             this.acesso.set({ nome });
             this.erroLogin.set(null);
-            if (novo) this.escutarLogado(db);
+            guardarCache({ uid: u.uid, nome });
+            if (!escutando) {
+              escutando = true;
+              this.escutarLogado(db);
+            }
           } else {
             this.semAcesso(email);
           }
@@ -316,45 +386,55 @@ export class PortaoService {
     }, 250);
   }
 
+  /** Pede o estado por HTTPS enquanto a conexão em tempo real ainda está abrindo. */
+  private async buscarEstado(u: User): Promise<void> {
+    try {
+      const token = await u.getIdToken();
+      const r = await fetch(`${environment.firebase.databaseURL}/estado.json?auth=${token}`);
+      if (!r.ok) return;
+      const novo = (await r.json()) as EstadoEsp | null;
+      if (novo?.visto && novo.visto > (this.estado()?.visto ?? 0) && this.usuario() === u) this.estado.set(novo);
+    } catch {
+      // sem rede: a conexão em tempo real tenta sozinha
+    }
+  }
+
   private escutarLogado(db: Database): void {
     this.escutasLogado.push(
-      onValue(ref(db, 'estado'), (s) => this.estado.set(s.val())),
-      onValue(ref(db, 'config'), (s) => this.config.set({ ...CONFIG_PADRAO, ...(s.val() ?? {}) })),
+      onValue(ref(db, 'estado'), (s) => {
+        this.estado.set(s.val());
+        guardarCache({ estado: s.val() });
+      }),
+      onValue(ref(db, 'config'), (s) => {
+        this.config.set({ ...CONFIG_PADRAO, ...(s.val() ?? {}) });
+        guardarCache({ config: this.config() });
+      }),
       onValue(query(ref(db, 'historico'), orderByChild('ts'), limitToLast(50)), (s) => {
         const itens = lerHistorico(s);
         this.historico.set(itens);
         this.historicoCarregado.set(true);
+        guardarCache({ historico: itens });
         const p = this.pendente();
         if (p && itens.some((i) => i.comandoId === p.id)) this.pendente.set(null);
       }),
     );
   }
 
-  /**
-   * Histórico para a aba Histórico.
-   * dia = 'AAAA-MM-DD' (dia inteiro, no fuso do aparelho) ou null (últimos 200).
-   */
-  filtrarHistorico(dia: string | null): void {
+  /** Registros de um mês inteiro (mes: 0 = janeiro), no fuso do aparelho. */
+  escutarMes(ano: number, mes: number): void {
     if (!this.db || !this.usuario()) return;
-    this.pararHistoricoTela?.();
-    this.historicoTelaCarregado.set(false);
-    const base = ref(this.db, 'historico');
-    let q;
-    if (dia) {
-      const [a, m, d] = dia.split('-').map(Number);
-      const inicio = new Date(a, m - 1, d).getTime();
-      const fim = new Date(a, m - 1, d + 1).getTime() - 1;
-      q = query(base, orderByChild('ts'), startAt(inicio), endAt(fim));
-    } else {
-      q = query(base, orderByChild('ts'), limitToLast(200));
-    }
-    this.pararHistoricoTela = onValue(
-      q,
+    this.pararHistoricoMes?.();
+    this.mesCarregado.set(false);
+    this.mesItens.set([]);
+    const inicio = new Date(ano, mes, 1).getTime();
+    const fim = new Date(ano, mes + 1, 1).getTime() - 1;
+    this.pararHistoricoMes = onValue(
+      query(ref(this.db, 'historico'), orderByChild('ts'), startAt(inicio), endAt(fim)),
       (s) => {
-        this.historicoTela.set(lerHistorico(s));
-        this.historicoTelaCarregado.set(true);
+        this.mesItens.set(lerHistorico(s));
+        this.mesCarregado.set(true);
       },
-      () => this.historicoTelaCarregado.set(true),
+      () => this.mesCarregado.set(true),
     );
   }
 
@@ -389,19 +469,19 @@ export class PortaoService {
     this.pararLogs = undefined;
   }
 
-  pararFiltroHistorico(): void {
-    this.pararHistoricoTela?.();
-    this.pararHistoricoTela = undefined;
+  pararMes(): void {
+    this.pararHistoricoMes?.();
+    this.pararHistoricoMes = undefined;
   }
 
   private pararEscutas(): void {
     this.escutasLogado.forEach((parar) => parar());
     this.escutasLogado = [];
-    this.pararFiltroHistorico();
+    this.pararMes();
     this.pararEscutaLogs();
     this.logs.set([]);
-    this.historicoTela.set([]);
-    this.historicoTelaCarregado.set(false);
+    this.mesItens.set([]);
+    this.mesCarregado.set(false);
     this.estado.set(null);
     this.historico.set([]);
     this.historicoCarregado.set(false);
@@ -440,14 +520,16 @@ export class PortaoService {
     provedor.setCustomParameters({ prompt: 'select_account' });
     try {
       if (this.emModoApp()) {
-        await signInWithRedirect(this.auth, provedor);
+        localStorage.setItem(CHAVE_REDIRECT, '1');
+        await signInWithRedirect(this.auth, provedor, browserPopupRedirectResolver);
         return; // a página sai e volta logada
       }
-      await signInWithPopup(this.auth, provedor);
+      await signInWithPopup(this.auth, provedor, browserPopupRedirectResolver);
     } catch (e: unknown) {
       const codigo = (e as { code?: string })?.code ?? '';
       if (codigo === 'auth/popup-blocked' || codigo === 'auth/operation-not-supported-in-this-environment') {
-        await signInWithRedirect(this.auth, provedor);
+        localStorage.setItem(CHAVE_REDIRECT, '1');
+        await signInWithRedirect(this.auth, provedor, browserPopupRedirectResolver);
         return;
       }
       if (codigo !== 'auth/popup-closed-by-user' && codigo !== 'auth/cancelled-popup-request') {
@@ -461,6 +543,7 @@ export class PortaoService {
   /** limparErro = false mantém a mensagem de "sem acesso" na tela. */
   async sair(limparErro = true): Promise<void> {
     if (limparErro) this.erroLogin.set(null);
+    localStorage.removeItem(CHAVE_CACHE);
     if (this.auth) await signOut(this.auth);
   }
 
