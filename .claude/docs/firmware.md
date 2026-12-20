@@ -92,3 +92,11 @@ Arduino IDE (placa "ESP32 Dev Module", Serial 115200). O PlatformIO também serv
 - O histórico grava `ts` = **hora do pulso** (antes era a hora da gravação) e o `fechadoAntes` daquele pulso.
 - Releitura de `/comandos` a cada 6 s (3 s com a escuta instável). Compilado sem avisos; **ainda não testado na placa**.
 - A causa dos timeouts em si continua **não determinada**.
+
+## Cão de guarda (firmware 1.8.1, 20/12/2026)
+- Visto na 1.8.0 (log e banco de 19–20/12): às 22:03:37 o ESP32 deu o pulso, publicou `/estado` 1 s depois, apagou o comando e **calou para sempre** (13+ h sem sinal, sem log de reinício). O `loop()` ficou preso; o reinício de "10 min sem Firebase" morava dentro do `loop()` e nunca rodou. Antes disso, 21:35–21:48: Firebase mudo com Wi-Fi forte (−51 dBm); ali o reinício por software funcionou. Causa exata do travamento **(a confirmar)**: suspeita de disputa entre a tarefa da escuta e o `loop()` na biblioteca/TLS.
+- 1.8.1 não tenta adivinhar a causa: garante que **nenhum travamento dure**.
+  - Tarefa `guarda` (independente do loop e da biblioteca): reinicia se o loop ficar **40 s** sem dar sinal, se alguém esperar a trava **8 s** (a trava agora tem tempo limite, nunca espera para sempre) ou se o Firebase ficar mudo **4 min** com o Wi-Fi conectado (conta só depois que o Wi-Fi volta).
+  - Watchdog de hardware (`esp_task_wdt`, 90 s) no loop, como reserva. Durante OTA o loop avisa o andamento; `onError` do OTA volta a aceitar comandos (antes ficava ignorando comandos para sempre se o envio falhasse).
+  - Etapas gravadas na RTC_NOINIT (sobrevivem a reinício, não a falta de luz): depois do reinício o log traz "Antes de reiniciar: loop em '...', escuta em '...'" e o motivo ("loop parado há Ns na etapa ..."). É o que mostra **onde** travou.
+- Efeito colateral: se a internet da casa cair com o Wi-Fi ligado, o ESP32 reinicia a cada ~4 min (e a rede `Portao-ESP32` some ~1 min a cada vez).

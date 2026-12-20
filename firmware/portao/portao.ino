@@ -48,10 +48,11 @@
 #include <sys/time.h>
 #include <stdarg.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
 
 #include "secrets.h"  // WIFI_SSID, WIFI_PASSWORD, (WIFI_SSID2, WIFI_PASSWORD2), API_KEY, DATABASE_URL, ESP_EMAIL, ESP_PASSWORD, OTA_PASSWORD
 
-const char* FW_VERSAO = "1.8.0";
+const char* FW_VERSAO = "1.8.1";
 
 // ======================================================
 // CONFIGURAÇÃO (confira com o seu hardware)
@@ -93,6 +94,11 @@ const unsigned long ESTADO_INTERVALO_MS = 10000;   // "estou vivo" no banco (o s
 const unsigned long CHECAGEM_INTERVALO_MS = 6000;  // relê /comandos mesmo sem aviso da escuta (reserva)
 const unsigned long WIFI_RETRY_MS = 20000;         // força nova tentativa de Wi-Fi
 const unsigned long SEM_FIREBASE_REINICIA_MS = 10UL * 60UL * 1000UL; // 10 min sem sucesso = reinicia
+// Cão de guarda (1.8.1): tarefa própria, independente do loop e da biblioteca do Firebase
+const unsigned long LOOP_PARADO_REINICIA_MS = 40UL * 1000UL;        // loop sem dar sinal de vida = reinicia
+const unsigned long FIREBASE_MUDO_REINICIA_MS = 4UL * 60UL * 1000UL; // Wi-Fi ok mas Firebase mudo = reinicia
+const uint32_t TWDT_MS = 90UL * 1000UL;                              // watchdog de hardware (reserva do reserva)
+const unsigned long TRAVA_ESPERA_MS = 8000;                          // esperar a trava mais que isso = travou
 const unsigned long LOG_REPETIDO_MS = 5UL * 60UL * 1000UL;  // não repetir o mesmo aviso antes disso
 const int SINAL_FRACO_DBM = -80;
 // Com sinal abaixo disso, a cada 10 min confere se a outra rede conhecida está bem melhor
@@ -132,6 +138,7 @@ unsigned long ultimaChecagem = 0;
 unsigned long ultimaTentativaWifi = 0;
 volatile unsigned long ultimoSucessoFirebase = 0;
 volatile bool otaEmCurso = false;
+volatile unsigned long otaInicioMs = 0;
 
 // A escuta de comandos roda numa tarefa própria; esta trava protege o que as duas tarefas
 // mexem (pulso, sensor, log, filas). É recursiva: quem já tem a trava pode pegar de novo.
@@ -147,9 +154,54 @@ struct HistPend {
   uint8_t falhas;
 };
 SemaphoreHandle_t trava = nullptr;
+// Etapas gravadas na RTC_NOINIT (sobrevivem a reinício por software/watchdog/panic, não a falta de luz).
+// Depois de um reinício, o log diz em que etapa cada tarefa estava: é o que faltou para achar o travamento.
+#define RTC_MAGICO 0x5A17C0DEu
+RTC_NOINIT_ATTR uint32_t rtcMagico;
+RTC_NOINIT_ATTR volatile uint8_t etapaLoop;    // 0 = fora, ver nomeEtapaLoop()
+RTC_NOINIT_ATTR volatile uint8_t etapaEscuta;  // 0 = parada
+volatile unsigned long batimentoLoop = 0;      // o loop atualiza a cada volta
+volatile bool travaPresa = false;              // alguém esperou a trava além do limite
+volatile unsigned long travaPresaMs = 0;
+
+const char* nomeEtapaLoop(uint8_t e) {
+  switch (e) {
+    case 1:  return "sensor/serial";
+    case 2:  return "wifi";
+    case 3:  return "rede propria (AP)";
+    case 4:  return "OTA";
+    case 5:  return "firebase: preparo";
+    case 6:  return "firebase: gravar historico";
+    case 7:  return "firebase: publicar estado";
+    case 8:  return "firebase: ler comandos";
+    case 9:  return "firebase: apagar comando";
+    case 10: return "firebase: acionamento local";
+    case 11: return "firebase: gravar log";
+    case 12: return "firebase: iniciar escuta";
+    default: return "fora do loop";
+  }
+}
+const char* nomeEtapaEscuta(uint8_t e) {
+  switch (e) {
+    case 1:  return "recebeu evento";
+    case 2:  return "decidindo comando";
+    case 3:  return "dando o pulso";
+    case 4:  return "gravando na fila";
+    default: return "parada";
+  }
+}
+
 struct Travado {
-  Travado() { if (trava) xSemaphoreTakeRecursive(trava, portMAX_DELAY); }
-  ~Travado() { if (trava) xSemaphoreGiveRecursive(trava); }
+  bool tem = false;
+  Travado() {
+    if (!trava) return;
+    tem = xSemaphoreTakeRecursive(trava, pdMS_TO_TICKS(TRAVA_ESPERA_MS)) == pdTRUE;
+    if (!tem) {  // nunca esperar para sempre: segue sem a trava e avisa o cão de guarda
+      travaPresa = true;
+      travaPresaMs = millis();
+    }
+  }
+  ~Travado() { if (tem) xSemaphoreGiveRecursive(trava); }
 };
 
 // Wi-Fi (as flags vêm do evento, que roda em outra tarefa; o log é feito no loop)
@@ -725,11 +777,20 @@ void cuidarOta() {
     ArduinoOTA.setTimeout(20000);
     ArduinoOTA.onStart([]() {
       otaEmCurso = true;  // a escuta (outra tarefa) passa a ignorar comandos
+      otaInicioMs = millis();
       digitalWrite(RELE_PIN, RELE_DESLIGA);
       prefs.putString("motivoRest", "atualizacao do codigo pelo Wi-Fi (OTA)");
       Serial.println("[ota] recebendo codigo novo...");
     });
-    ArduinoOTA.onError([](ota_error_t e) { Serial.printf("[ota] erro %u\n", e); });
+    // Durante o envio o loop fica dentro do handle(): avisa o cão de guarda que está vivo
+    ArduinoOTA.onProgress([](unsigned int, unsigned int) {
+      batimentoLoop = millis();
+      esp_task_wdt_reset();
+    });
+    ArduinoOTA.onError([](ota_error_t e) {
+      Serial.printf("[ota] erro %u\n", e);
+      otaEmCurso = false;  // envio falhou: volta a aceitar comandos
+    });
     ArduinoOTA.begin();
     otaIniciado = true;
     Serial.println("[ota] pronto (porta de rede: portao-esp32)");
@@ -957,6 +1018,7 @@ unsigned long ultimoLogReleitura = 0;
 // Roda na tarefa da escuta (na hora em que o comando chega) ou no loop (releitura).
 // Não fala com o banco: só decide, dá o pulso e deixa o histórico na fila.
 void processarComando(const String& id, const String& nome, const String& acao, long long ts, bool releitura) {
+  if (!releitura) etapaEscuta = 2;
   Travado t;
   if (jaFeito(id)) {  // já executado: só tenta apagar de novo
     apagarDepois(id);
@@ -978,7 +1040,9 @@ void processarComando(const String& id, const String& nome, const String& acao, 
   else if (jaPulsou && millis() - ultimoPulso < INTERVALO_MIN_MS) resultado = "toque repetido";
 
   if (strcmp(resultado, "ok") == 0) {
+    if (!releitura) etapaEscuta = 3;
     darPulso();
+    if (!releitura) etapaEscuta = 4;
     logar(INFO, "Comando de %s: PULSO dado no rele (chegou %lld ms depois do toque)", nome.c_str(), idade);
   } else {
     logar(AVISO, "Comando de %s recusado: %s (idade %lld ms)", nome.c_str(), resultado, idade);
@@ -1015,7 +1079,13 @@ void processarLista(JsonObject lista, bool releitura) {
 // loop deixava o toque de "parar" esperando, e às vezes ele chegava "antigo".
 volatile unsigned long escutaCaiuEm = 0;
 
+struct EtapaEscuta {
+  EtapaEscuta() { etapaEscuta = 1; }
+  ~EtapaEscuta() { etapaEscuta = 0; }
+};
+
 void aoReceberEscuta(FirebaseStream data) {
+  EtapaEscuta etapa;
   ultimoSucessoFirebase = millis();
   if (otaEmCurso) return;
   if (data.dataTypeEnum() != firebase_rtdb_data_type_json) return;  // null = apagaram um comando
@@ -1127,6 +1197,7 @@ void cuidarFirebase() {
     ESP.restart();
   }
 
+  etapaLoop = 5;
   if (!Firebase.ready()) return;
 
   if (!firebaseConectouUmaVez) {
@@ -1136,6 +1207,7 @@ void cuidarFirebase() {
   if (!lacunaVerificada) verificarLacuna();
 
   if (!streamIniciado) {
+    etapaLoop = 12;
     if (Firebase.RTDB.beginStream(&stream, "/comandos")) {
       Firebase.RTDB.setStreamCallback(&stream, aoReceberEscuta, aoCairEscuta);
       streamIniciado = true;
@@ -1162,16 +1234,20 @@ void cuidarFirebase() {
   // No máximo UMA conversa com o banco por volta. O histórico vai primeiro: é ele que
   // confirma o toque no site (tira o "Enviando…").
   if (histQtd > 0) {
+    etapaLoop = 6;
     enviarHistorico();
   } else if (sensorMudou || millis() - ultimoEstado >= ESTADO_INTERVALO_MS) {
     sensorMudou = false;
     ultimoEstado = millis();
+    etapaLoop = 7;
     if (publicarEstado()) ultimoSucessoFirebase = millis();
   } else if (precisaChecar || millis() - ultimaChecagem >= intervalo) {
     precisaChecar = false;
+    etapaLoop = 8;
     if (checarComandos()) ultimoSucessoFirebase = millis();
     ultimaChecagem = millis();  // conta do FIM: uma leitura lenta não toma todas as voltas
   } else if (apagarQtd > 0) {
+    etapaLoop = 9;
     String id;
     {
       Travado t;
@@ -1181,8 +1257,10 @@ void cuidarFirebase() {
     }
     apagarComando(id);  // se falhar, a releitura acha o comando e agenda de novo
   } else if (locaisQtd > 0) {
+    etapaLoop = 10;
     enviarAcionamentosLocais();
   } else if (!jaPulsou || millis() - ultimoPulso > 15000) {
+    etapaLoop = 11;
     enviarLogs();  // o log espera: logo depois de um toque costuma vir outro (parar / fechar)
   }
 }
@@ -1226,6 +1304,53 @@ const char* motivoReinicio() {
   }
 }
 
+// Cão de guarda: tarefa própria que NÃO depende do loop nem do Firebase. Se o loop parar de
+// dar sinal, se alguém ficar preso na trava ou se o Firebase ficar mudo com o Wi-Fi ok,
+// anota o motivo e reinicia. (Na 1.8.0 o reinício dos 10 min morava dentro do loop: com o
+// loop preso, ele nunca rodava e o ESP32 ficou horas offline.)
+void reiniciarPorGuarda(const char* motivo) {
+  digitalWrite(RELE_PIN, RELE_DESLIGA);
+  prefs.putString("motivoRest", motivo);
+  Serial.printf("[guarda] %s. Reiniciando...\n", motivo);
+  Serial.flush();
+  delay(100);
+  ESP.restart();
+}
+
+void tarefaCao(void*) {
+  unsigned long wifiOkDesde = millis();
+  bool wifiAntes = false;
+  for (;;) {
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    unsigned long agora = millis();
+    bool wifiOk = WiFi.status() == WL_CONNECTED;
+    if (wifiOk && !wifiAntes) wifiOkDesde = agora;  // contagem do silêncio começa quando o Wi-Fi volta
+    wifiAntes = wifiOk;
+
+    if (otaEmCurso && agora - otaInicioMs < 5UL * 60UL * 1000UL) continue;  // atualização em andamento
+
+    char m[120];
+    if (agora - batimentoLoop > LOOP_PARADO_REINICIA_MS) {
+      snprintf(m, sizeof(m), "loop parado ha %lus na etapa '%s' (escuta: '%s')", (agora - batimentoLoop) / 1000,
+               nomeEtapaLoop(etapaLoop), nomeEtapaEscuta(etapaEscuta));
+      reiniciarPorGuarda(m);
+    }
+    if (travaPresa) {
+      snprintf(m, sizeof(m), "trava presa (loop: '%s', escuta: '%s')", nomeEtapaLoop(etapaLoop),
+               nomeEtapaEscuta(etapaEscuta));
+      reiniciarPorGuarda(m);
+    }
+    if (firebaseIniciado && wifiOk) {
+      unsigned long ref = ultimoSucessoFirebase > wifiOkDesde ? ultimoSucessoFirebase : wifiOkDesde;
+      if (agora - ref > FIREBASE_MUDO_REINICIA_MS) {
+        snprintf(m, sizeof(m), "Firebase mudo ha %lus com Wi-Fi ok (loop: '%s', escuta: '%s')", (agora - ref) / 1000,
+                 nomeEtapaLoop(etapaLoop), nomeEtapaEscuta(etapaEscuta));
+        reiniciarPorGuarda(m);
+      }
+    }
+  }
+}
+
 void setup() {
   releDesligadoSeguro();  // PRIMEIRA coisa: relé desligado
   trava = xSemaphoreCreateRecursiveMutex();
@@ -1252,15 +1377,41 @@ void setup() {
     prefs.remove("motivoRest");
   }
 
+  // Onde cada tarefa estava antes deste reinício (só existe se não foi falta de luz)
+  if (rtcMagico == RTC_MAGICO && (etapaLoop != 0 || etapaEscuta != 0) && r != ESP_RST_POWERON) {
+    logar(AVISO, "Antes de reiniciar: loop em '%s', escuta em '%s'", nomeEtapaLoop(etapaLoop),
+          nomeEtapaEscuta(etapaEscuta));
+  }
+  rtcMagico = RTC_MAGICO;
+  etapaLoop = 0;
+  etapaEscuta = 0;
+
   iniciarWifi();
+
+  batimentoLoop = millis();
+  xTaskCreate(tarefaCao, "guarda", 4096, nullptr, 2, nullptr);
+  // Watchdog de hardware no loop: reserva caso a própria tarefa guarda não consiga agir
+  esp_task_wdt_config_t cfg;
+  cfg.timeout_ms = TWDT_MS;
+  cfg.idle_core_mask = 0;
+  cfg.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&cfg) != ESP_OK) esp_task_wdt_init(&cfg);
+  esp_task_wdt_add(NULL);
 }
 
 void loop() {
+  batimentoLoop = millis();
+  esp_task_wdt_reset();
+  etapaLoop = 1;
   atualizarLed();
   cuidarSerial();
   cuidarSensor();
+  etapaLoop = 2;
   cuidarWifi();
+  etapaLoop = 3;
   cuidarAp();
+  etapaLoop = 4;
   cuidarOta();
-  cuidarFirebase();
+  cuidarFirebase();  // marca as próprias etapas
+  etapaLoop = 0;
 }
